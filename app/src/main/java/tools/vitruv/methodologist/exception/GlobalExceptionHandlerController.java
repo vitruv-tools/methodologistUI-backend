@@ -56,6 +56,8 @@ public class GlobalExceptionHandlerController {
   private static final String LSP_PROCESS_ERROR = "LSP_PROCESS_ERROR";
   private static final String UNREADABLE_BODY_MESSAGE = "Request body is missing or malformed";
   private static final String INVALID_PARAMETER_MESSAGE = "Invalid value for parameter '%s'";
+  private static final String UNEXPECTED_ERROR_MESSAGE =
+      "An unexpected error occurred. Please try again later.";
 
   /**
    * Handles {@link ValidationCodeNotExpiredYetException} thrown when a previously issued
@@ -879,7 +881,8 @@ public class GlobalExceptionHandlerController {
 
   /**
    * Handles uncaught runtime exceptions. These indicate a server-side failure, so they are logged
-   * at ERROR level.
+   * at ERROR level. The client gets a fixed, readable message; the exception's own message stays in
+   * the log because it may expose internals.
    *
    * @param ex the caught RuntimeException
    * @param handlerMethod the handler method that threw the exception
@@ -894,7 +897,7 @@ public class GlobalExceptionHandlerController {
 
     return ErrorResponse.builder()
         .error(INTERNAL_SERVER_ERROR)
-        .message("")
+        .message(UNEXPECTED_ERROR_MESSAGE)
         .path(getPath(request))
         .build();
   }
