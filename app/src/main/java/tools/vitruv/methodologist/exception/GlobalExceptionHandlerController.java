@@ -1031,7 +1031,7 @@ public class GlobalExceptionHandlerController {
 
   private static String controllerName(HandlerMethod handlerMethod) {
     return handlerMethod == null
-        ? "unknown"
+        ? UNKNOWN
         : handlerMethod.getMethod().getDeclaringClass().getSimpleName();
   }
 
