@@ -18,10 +18,12 @@ package tools.vitruv.methodologist.exception;
 
 import jakarta.servlet.ServletException;
 import jakarta.ws.rs.BadRequestException;
+import java.sql.SQLException;
 import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -54,8 +56,12 @@ public class GlobalExceptionHandlerController {
   private static final String BAD_REQUEST_ERROR = "BAD_REQUEST_ERROR";
   private static final String TEMPORARY_UNAVAILABLE_ERROR = "TEMPORARY_UNAVAILABLE_ERROR";
   private static final String LSP_PROCESS_ERROR = "LSP_PROCESS_ERROR";
+  private static final String CONFLICT_ERROR = "CONFLICT";
+  private static final String UNKNOWN = "unknown";
   private static final String UNREADABLE_BODY_MESSAGE = "Request body is missing or malformed";
   private static final String INVALID_PARAMETER_MESSAGE = "Invalid value for parameter '%s'";
+  private static final String UNEXPECTED_ERROR_MESSAGE =
+      "An unexpected error occurred. Please try again later.";
 
   /**
    * Handles {@link ValidationCodeNotExpiredYetException} thrown when a previously issued
@@ -539,33 +545,45 @@ public class GlobalExceptionHandlerController {
 
   /**
    * Handles {@link DataIntegrityViolationException} thrown when a database operation violates a
-   * constraint — most commonly when deleting a {@code FileStorage} that is still referenced (for
-   * example by a {@code MetaModel}'s {@code ecore_file_id}/{@code gen_model_file_id}). Returns HTTP
-   * 409 (Conflict) instead of letting it fall through to the generic 500 handler.
+   * constraint, instead of letting it fall through to the generic 500 handler. Status and message
+   * are chosen from the SQLState of the most specific cause:
+   *
+   * <ul>
+   *   <li>{@code 23503} (foreign key violation, e.g. deleting a {@code FileStorage} still
+   *       referenced by a {@code MetaModel}) — 409 "This resource is still in use and cannot be
+   *       deleted."
+   *   <li>{@code 23505} (unique violation) — 409 "A resource with these values already exists."
+   *   <li>{@code 22001} (string data right truncation) — 400 "A value exceeds the maximum allowed
+   *       length."
+   *   <li>any other or no SQLState — 409 "The request conflicts with existing data."
+   * </ul>
+   *
+   * <p>The exception message and the database message may contain the offending values, so they are
+   * neither logged nor returned; only the SQLState and the constraint name are logged at WARN.
    *
    * @param ex the thrown {@code DataIntegrityViolationException}
    * @param handlerMethod the controller method where the exception was raised
    * @param request the current {@code ServletWebRequest}
-   * @return an {@code ErrorResponse} describing the conflict
+   * @return a {@code ResponseEntity} with the chosen status and an {@code ErrorResponse}
    */
   @ExceptionHandler(value = DataIntegrityViolationException.class)
-  @ResponseStatus(HttpStatus.CONFLICT)
-  @ResponseBody
-  public ErrorResponse dataIntegrityViolationException(
+  public ResponseEntity<ErrorResponse> dataIntegrityViolationException(
       DataIntegrityViolationException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    // the message may contain the values that violate the constraint, so only its name is logged
-    log.debug(
-        "{} handled in {} (constraint {})",
+    String sqlState = sqlState(ex);
+    log.warn(
+        "{} handled in {} (SQLState {}, constraint {})",
         ex.getClass().getSimpleName(),
         controllerName(handlerMethod),
-        ex.getCause() instanceof ConstraintViolationException violation
-            ? violation.getConstraintName()
-            : "unknown");
-    return ErrorResponse.builder()
-        .error("CONFLICT")
-        .message("This resource is still in use and cannot be deleted.")
-        .path(getPath(request))
-        .build();
+        Objects.requireNonNullElse(sqlState, UNKNOWN),
+        constraintName(ex));
+    IntegrityViolationResponse violation = IntegrityViolationResponse.forSqlState(sqlState);
+    ErrorResponse errorResponse =
+        ErrorResponse.builder()
+            .error(violation.error())
+            .message(violation.message())
+            .path(getPath(request))
+            .build();
+    return new ResponseEntity<>(errorResponse, violation.status());
   }
 
   /**
@@ -879,7 +897,8 @@ public class GlobalExceptionHandlerController {
 
   /**
    * Handles uncaught runtime exceptions. These indicate a server-side failure, so they are logged
-   * at ERROR level.
+   * at ERROR level. The client gets a fixed, readable message; the exception's own message stays in
+   * the log because it may expose internals.
    *
    * @param ex the caught RuntimeException
    * @param handlerMethod the handler method that threw the exception
@@ -894,7 +913,7 @@ public class GlobalExceptionHandlerController {
 
     return ErrorResponse.builder()
         .error(INTERNAL_SERVER_ERROR)
-        .message("")
+        .message(UNEXPECTED_ERROR_MESSAGE)
         .path(getPath(request))
         .build();
   }
@@ -956,9 +975,66 @@ public class GlobalExceptionHandlerController {
     log.error("{} handled in {}", ex.getClass().getSimpleName(), controllerName(handlerMethod), ex);
   }
 
+  /**
+   * Returns the SQLState of the most specific cause of the given exception.
+   *
+   * @param ex the caught DataIntegrityViolationException
+   * @return the SQLState, or {@code null} if the most specific cause is no {@link SQLException}
+   */
+  private static String sqlState(DataIntegrityViolationException ex) {
+    return NestedExceptionUtils.getMostSpecificCause(ex) instanceof SQLException sqlException
+        ? sqlException.getSQLState()
+        : null;
+  }
+
+  /**
+   * Returns the name of the violated constraint if Hibernate reported it.
+   *
+   * @param ex the caught DataIntegrityViolationException
+   * @return the constraint name, or {@code "unknown"} if it is not available
+   */
+  private static String constraintName(DataIntegrityViolationException ex) {
+    return ex.getCause() instanceof ConstraintViolationException violation
+            && violation.getConstraintName() != null
+        ? violation.getConstraintName()
+        : UNKNOWN;
+  }
+
+  /**
+   * Status, error code and client-facing message returned for a data integrity violation.
+   *
+   * @param status the HTTP status of the response
+   * @param error the error code of the response
+   * @param message the message shown to the client, free of database values
+   */
+  private record IntegrityViolationResponse(HttpStatus status, String error, String message) {
+    private static IntegrityViolationResponse forSqlState(String sqlState) {
+      return switch (sqlState) {
+        case "23503" ->
+            new IntegrityViolationResponse(
+                HttpStatus.CONFLICT,
+                CONFLICT_ERROR,
+                "This resource is still in use and cannot be deleted.");
+        case "23505" ->
+            new IntegrityViolationResponse(
+                HttpStatus.CONFLICT,
+                CONFLICT_ERROR,
+                "A resource with these values already exists.");
+        case "22001" ->
+            new IntegrityViolationResponse(
+                HttpStatus.BAD_REQUEST,
+                BAD_REQUEST_ERROR,
+                "A value exceeds the maximum allowed length.");
+        case null, default ->
+            new IntegrityViolationResponse(
+                HttpStatus.CONFLICT, CONFLICT_ERROR, "The request conflicts with existing data.");
+      };
+    }
+  }
+
   private static String controllerName(HandlerMethod handlerMethod) {
     return handlerMethod == null
-        ? "unknown"
+        ? UNKNOWN
         : handlerMethod.getMethod().getDeclaringClass().getSimpleName();
   }
 

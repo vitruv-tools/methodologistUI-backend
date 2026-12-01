@@ -43,7 +43,8 @@ class MultipartLimitsTest {
   void maxRequestSize_is20MegabytesAndLeavesRoomAboveTheFileLimit() {
     DataSize maxRequestSize = property("spring.servlet.multipart.max-request-size");
 
-    assertThat(maxRequestSize).isEqualTo(DataSize.ofMegabytes(20));
-    assertThat(maxRequestSize).isGreaterThan(property("spring.servlet.multipart.max-file-size"));
+    assertThat(maxRequestSize)
+        .isEqualTo(DataSize.ofMegabytes(20))
+        .isGreaterThan(property("spring.servlet.multipart.max-file-size"));
   }
 }
