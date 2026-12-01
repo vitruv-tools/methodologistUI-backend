@@ -107,7 +107,7 @@ public class VsumSyncService {
       User user,
       VsumSyncChangesPutRequest vsumSyncChangesPutRequest,
       boolean createHistory) {
-    return applySyncChanges(
+    return syncChanges(
         vsum,
         user,
         vsumSyncChangesPutRequest,
@@ -128,6 +128,18 @@ public class VsumSyncService {
    */
   @Transactional
   public Vsum applySyncChanges(
+      Vsum vsum,
+      User user,
+      VsumSyncChangesPutRequest vsumSyncChangesPutRequest,
+      Runnable beforeChange) {
+    return syncChanges(vsum, user, vsumSyncChangesPutRequest, beforeChange);
+  }
+
+  /**
+   * Does the work of both {@code applySyncChanges} methods, in the transaction of the one that was
+   * called. Calling one of them from the other would bypass the transactional proxy.
+   */
+  private Vsum syncChanges(
       Vsum vsum,
       User user,
       VsumSyncChangesPutRequest vsumSyncChangesPutRequest,
