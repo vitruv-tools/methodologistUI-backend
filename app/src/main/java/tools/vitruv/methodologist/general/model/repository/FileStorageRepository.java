@@ -160,4 +160,39 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
       @Param("fileIds") Set<Long> fileIds,
       @Param("callerEmail") String callerEmail,
       @Param("vsum") Vsum vsum);
+
+  /**
+   * Finds the reaction files among the given ids that may be attached to relations of a VSUM when
+   * the changes of several users are saved at once: those an owner or member of that VSUM uploaded,
+   * and those already used by a relation or fine-granular relation of that VSUM. Files of viewers,
+   * of removed users and of users outside the VSUM are not returned, nor are files of any other
+   * type or files that do not exist.
+   *
+   * @param fileIds the requested file ids
+   * @param vsum the VSUM the relations belong to
+   * @return the matching reaction files; ids that are missing from the result must be rejected
+   */
+  @Query(
+      """
+      SELECT f FROM FileStorage f
+      WHERE f.id IN :fileIds
+        AND f.type = tools.vitruv.methodologist.general.FileEnumType.REACTION
+        AND (
+          EXISTS (
+            SELECT 1 FROM VsumUser vu
+            WHERE vu.vsum = :vsum
+              AND vu.user = f.user
+              AND vu.user.removedAt IS NULL
+              AND vu.role IN (
+                tools.vitruv.methodologist.vsum.VsumRole.OWNER,
+                tools.vitruv.methodologist.vsum.VsumRole.MEMBER))
+          OR EXISTS (
+            SELECT 1 FROM MetaModelRelation r
+            WHERE r.vsum = :vsum AND r.reactionFileStorage = f)
+          OR EXISTS (
+            SELECT 1 FROM FineGranularMetaModelRelation g
+            WHERE g.metaModelRelation.vsum = :vsum AND g.reactionFileStorage = f))
+      """)
+  List<FileStorage> findReactionFilesAttachableByEditors(
+      @Param("fileIds") Set<Long> fileIds, @Param("vsum") Vsum vsum);
 }
