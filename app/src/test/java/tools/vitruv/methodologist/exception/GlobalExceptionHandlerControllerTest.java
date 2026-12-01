@@ -188,7 +188,9 @@ class GlobalExceptionHandlerControllerTest {
       mockMvc
           .perform(get("/test/crash"))
           .andExpect(status().isInternalServerError())
-          .andExpect(jsonPath("$.error").value("INTERNAL_SERVER_ERROR"));
+          .andExpect(jsonPath("$.error").value("INTERNAL_SERVER_ERROR"))
+          .andExpect(
+              jsonPath("$.message").value("An unexpected error occurred. Please try again later."));
     } finally {
       logger.detachAppender(appender);
     }
