@@ -6,6 +6,8 @@ import static tools.vitruv.methodologist.messages.Error.USER_WRONG_PASSWORD_ERRO
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotAuthorizedException;
+import jakarta.ws.rs.ProcessingException;
+import jakarta.ws.rs.WebApplicationException;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;
 import org.keycloak.representations.idm.CredentialRepresentation;
@@ -130,7 +132,8 @@ public class KeycloakService {
     final String userName = keycloakUser.getUsername();
     try {
       assignUserRole(userName, keycloakUser.getRole());
-    } catch (Exception any) {
+    } catch (RuntimeException any) {
+      // Any failure must remove the half-created user again before it is rethrown.
       log.error("Assigning the role to a new Keycloak user failed, removing the user again", any);
       removeUser(userName);
       throw any;
@@ -175,7 +178,7 @@ public class KeycloakService {
       keycloakGateway.verifyPassword(username, password);
     } catch (NotAuthorizedException | BadRequestException wrongPasswordException) {
       throw new BadRequestException(USER_WRONG_PASSWORD_ERROR);
-    } catch (Exception e) {
+    } catch (WebApplicationException | ProcessingException e) {
       throw new UncheckedRuntimeException("Verifying the password with Keycloak failed", e);
     }
   }
