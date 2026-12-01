@@ -11,17 +11,21 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -38,6 +42,11 @@ import org.springframework.web.multipart.MultipartFile;
  * test free of a Spring context.
  */
 class GlobalExceptionHandlerControllerTest {
+  private static final String RAW_INTEGRITY_MESSAGE = "could not execute statement";
+  private static final String RAW_DATABASE_MESSAGE =
+      "ERROR: violation, Detail: Key (email)=(alice@example.com)";
+  private static final String CONSTRAINT_NAME = "uk_user_email";
+
   private MockMvc mockMvc;
 
   @BeforeEach
@@ -46,6 +55,62 @@ class GlobalExceptionHandlerControllerTest {
         MockMvcBuilders.standaloneSetup(new TestController())
             .setControllerAdvice(new GlobalExceptionHandlerController())
             .build();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "23503, 409, CONFLICT, This resource is still in use and cannot be deleted.",
+    "23505, 409, CONFLICT, A resource with these values already exists.",
+    "22001, 400, BAD_REQUEST_ERROR, A value exceeds the maximum allowed length.",
+    "23514, 409, CONFLICT, The request conflicts with existing data."
+  })
+  void dataIntegrityViolation_statusAndMessageFollowTheSqlState(
+      String sqlState, int expectedStatus, String expectedError, String expectedMessage)
+      throws Exception {
+    MvcResult result =
+        mockMvc
+            .perform(get("/test/integrity/" + sqlState))
+            .andExpect(status().is(expectedStatus))
+            .andExpect(jsonPath("$.error").value(expectedError))
+            .andExpect(jsonPath("$.message").value(expectedMessage))
+            .andReturn();
+
+    assertThat(result.getResponse().getContentAsString())
+        .doesNotContain(RAW_INTEGRITY_MESSAGE)
+        .doesNotContain(RAW_DATABASE_MESSAGE)
+        .doesNotContain("alice@example.com");
+  }
+
+  @Test
+  void dataIntegrityViolation_withoutSqlException_isConflictWithGenericMessage() throws Exception {
+    MvcResult result =
+        mockMvc
+            .perform(get("/test/conflict"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.error").value("CONFLICT"))
+            .andExpect(jsonPath("$.message").value("The request conflicts with existing data."))
+            .andReturn();
+
+    assertThat(result.getResponse().getContentAsString()).doesNotContain("alice@example.com");
+  }
+
+  @Test
+  void dataIntegrityViolation_isLoggedAtWarn_withSqlStateAndConstraintButNoValues()
+      throws Exception {
+    List<ILoggingEvent> events =
+        logsOf(
+            () -> mockMvc.perform(get("/test/integrity/23505")).andExpect(status().isConflict()));
+
+    assertThat(events)
+        .singleElement()
+        .satisfies(
+            event -> {
+              assertThat(event.getLevel()).isEqualTo(Level.WARN);
+              assertThat(event.getFormattedMessage())
+                  .contains("23505", CONSTRAINT_NAME, "TestController")
+                  .doesNotContain("alice@example.com");
+              assertThat(event.getThrowableProxy()).isNull();
+            });
   }
 
   @Test
@@ -165,11 +230,11 @@ class GlobalExceptionHandlerControllerTest {
                   .andExpect(status().isBadRequest());
             });
 
+    // the data integrity violation is logged at WARN, the unreadable body at DEBUG
+    assertThat(events).extracting(ILoggingEvent::getLevel).containsExactly(Level.WARN, Level.DEBUG);
     assertThat(events)
-        .hasSize(2)
         .allSatisfy(
             event -> {
-              assertThat(event.getLevel()).isEqualTo(Level.DEBUG);
               assertThat(event.getFormattedMessage()).doesNotContain("alice@example.com");
               assertThat(event.getThrowableProxy()).isNull();
             });
@@ -381,6 +446,16 @@ class GlobalExceptionHandlerControllerTest {
     void conflict() {
       throw new DataIntegrityViolationException(
           "duplicate key: Key (email)=(alice@example.com) already exists");
+    }
+
+    @GetMapping("/test/integrity/{sqlState}")
+    void integrity(@PathVariable("sqlState") String sqlState) {
+      throw new DataIntegrityViolationException(
+          RAW_INTEGRITY_MESSAGE,
+          new ConstraintViolationException(
+              RAW_INTEGRITY_MESSAGE,
+              new SQLException(RAW_DATABASE_MESSAGE, sqlState),
+              CONSTRAINT_NAME));
     }
 
     @GetMapping("/test/crash")
