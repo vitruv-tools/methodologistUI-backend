@@ -169,7 +169,7 @@ public class FineGranularMetaModelRelationService {
                   Collectors.toMap(
                       Map.Entry::getKey,
                       e -> metaModelRelationRequestToRelation.get(e.getValue())));
-      this.create(callerEmail, map, reactionFileAccess);
+      createOrUpdate(callerEmail, map, false, reactionFileAccess);
     }
 
     if (!toUpdateFineGranularMmr.isEmpty()) {
@@ -177,7 +177,7 @@ public class FineGranularMetaModelRelationService {
           toUpdateFineGranularMmr.entrySet().stream()
               .collect(
                   Collectors.toMap(Map.Entry::getKey, e -> e.getValue().getMetaModelRelation()));
-      this.update(callerEmail, map, reactionFileAccess);
+      createOrUpdate(callerEmail, map, true, reactionFileAccess);
     }
   }
 
@@ -190,7 +190,6 @@ public class FineGranularMetaModelRelationService {
    * @param allowUpdate whether an existing id may be updated
    * @param reactionFileAccess whose reaction files may be attached
    */
-  @Transactional
   protected void createOrUpdate(
       String callerUserEmail,
       Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap,

@@ -109,7 +109,7 @@ public class VsumSyncService {
       User user,
       VsumSyncChangesPutRequest vsumSyncChangesPutRequest,
       boolean createHistory) {
-    return applySyncChanges(
+    return syncChanges(
         vsum,
         user,
         vsumSyncChangesPutRequest,
@@ -132,6 +132,19 @@ public class VsumSyncService {
    */
   @Transactional
   public Vsum applySyncChanges(
+      Vsum vsum,
+      User user,
+      VsumSyncChangesPutRequest vsumSyncChangesPutRequest,
+      Runnable beforeChange,
+      ReactionFileAccess reactionFileAccess) {
+    return syncChanges(vsum, user, vsumSyncChangesPutRequest, beforeChange, reactionFileAccess);
+  }
+
+  /**
+   * The synchronization of both {@code applySyncChanges} methods, called directly so that it runs
+   * in their transaction.
+   */
+  private Vsum syncChanges(
       Vsum vsum,
       User user,
       VsumSyncChangesPutRequest vsumSyncChangesPutRequest,

@@ -3,6 +3,7 @@ package tools.vitruv.methodologist.vsum.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
@@ -109,23 +110,24 @@ class FineGranularMetaModelRelationServiceTest {
     requestToRelation.put(requestB, relationB);
 
     doNothing().when(service).delete(anyList());
-    doNothing().when(service).create(eq(callerEmail), anyMap(), any());
-    doNothing().when(service).update(eq(callerEmail), anyMap(), any());
+    doNothing().when(service).createOrUpdate(eq(callerEmail), anyMap(), anyBoolean(), any());
 
     service.update(
         callerEmail, requestToRelation, historySupplier, ReactionFileAccess.UPLOADED_BY_EDITORS);
 
     verify(service)
-        .create(
-            eq(callerEmail),
-            eq(Map.of(createReq, relationA)),
-            eq(ReactionFileAccess.UPLOADED_BY_EDITORS));
+        .createOrUpdate(
+            callerEmail,
+            Map.of(createReq, relationA),
+            false,
+            ReactionFileAccess.UPLOADED_BY_EDITORS);
     verify(service)
-        .update(
-            eq(callerEmail),
-            eq(Map.of(updateReq, relationA)),
-            eq(ReactionFileAccess.UPLOADED_BY_EDITORS));
-    verify(service, times(1)).delete(eq(java.util.List.of(existingRemove)));
+        .createOrUpdate(
+            callerEmail,
+            Map.of(updateReq, relationA),
+            true,
+            ReactionFileAccess.UPLOADED_BY_EDITORS);
+    verify(service, times(1)).delete(List.of(existingRemove));
     assertThat(historyCalls.get()).isEqualTo(1);
   }
 
@@ -157,8 +159,7 @@ class FineGranularMetaModelRelationServiceTest {
         callerEmail, requestToRelation, historySupplier, ReactionFileAccess.UPLOADED_BY_EDITORS);
 
     verify(service, never()).delete(anyList());
-    verify(service, never()).create(eq(callerEmail), anyMap(), any());
-    verify(service, never()).update(eq(callerEmail), anyMap(), any());
+    verify(service, never()).createOrUpdate(eq(callerEmail), anyMap(), anyBoolean(), any());
     assertThat(historyCalls.get()).isEqualTo(0);
     assertThat(relation.getFineGranularMetaModelRelationSet()).containsExactly(existing);
   }
@@ -209,11 +210,11 @@ class FineGranularMetaModelRelationServiceTest {
     MetaModelRelation relation = relation(10L, 20L);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(null, "Component", "Class", null, null);
+    Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requests =
+        Map.of(request, relation);
 
     assertThatThrownBy(
-            () ->
-                service.create(
-                    "u@ex.com", Map.of(request, relation), ReactionFileAccess.UPLOADED_BY_CALLER))
+            () -> service.create("u@ex.com", requests, ReactionFileAccess.UPLOADED_BY_CALLER))
         .isInstanceOf(NoTemplateProvidedException.class);
     verify(fineGranularMetaModelRelationRepository, never()).saveAll(anyList());
   }
@@ -223,11 +224,11 @@ class FineGranularMetaModelRelationServiceTest {
     MetaModelRelation relation = relation(10L, 20L);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(1L, "A", "B", 11L, null);
+    Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requests =
+        Map.of(request, relation);
 
     assertThatThrownBy(
-            () ->
-                service.create(
-                    "u@ex.com", Map.of(request, relation), ReactionFileAccess.UPLOADED_BY_CALLER))
+            () -> service.create("u@ex.com", requests, ReactionFileAccess.UPLOADED_BY_CALLER))
         .isInstanceOf(MetaModelRelationCreationException.class)
         .hasMessageContaining(FINE_GRANULAR_RELATION_UPDATE_NOT_ALLOWED_ERROR);
   }
@@ -337,11 +338,11 @@ class FineGranularMetaModelRelationServiceTest {
     MetaModelRelation relation = relation(10L, 20L);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(99L, "A", "B", 13L, null);
+    Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requests =
+        Map.of(request, relation);
 
     assertThatThrownBy(
-            () ->
-                service.update(
-                    "u@ex.com", Map.of(request, relation), ReactionFileAccess.UPLOADED_BY_CALLER))
+            () -> service.update("u@ex.com", requests, ReactionFileAccess.UPLOADED_BY_CALLER))
         .isInstanceOf(NotFoundException.class);
   }
 
