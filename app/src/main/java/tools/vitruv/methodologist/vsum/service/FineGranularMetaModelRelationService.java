@@ -48,12 +48,14 @@ public class FineGranularMetaModelRelationService {
    *
    * @param callerUserEmail the email of the caller
    * @param requestMap the map of requests to parent relations
+   * @param reactionFileAccess whose reaction files may be attached
    */
   @Transactional
   public void create(
       String callerUserEmail,
-      Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap) {
-    createOrUpdate(callerUserEmail, requestMap, false);
+      Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap,
+      ReactionFileAccess reactionFileAccess) {
+    createOrUpdate(callerUserEmail, requestMap, false, reactionFileAccess);
   }
 
   /**
@@ -61,12 +63,14 @@ public class FineGranularMetaModelRelationService {
    *
    * @param callerUserEmail the email of the caller
    * @param requestMap the map of requests to parent relations
+   * @param reactionFileAccess whose reaction files may be attached
    */
   @Transactional
   public void update(
       String callerUserEmail,
-      Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap) {
-    createOrUpdate(callerUserEmail, requestMap, true);
+      Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap,
+      ReactionFileAccess reactionFileAccess) {
+    createOrUpdate(callerUserEmail, requestMap, true, reactionFileAccess);
   }
 
   /**
@@ -77,12 +81,14 @@ public class FineGranularMetaModelRelationService {
    * @param metaModelRelationRequestToRelation remaining coarse requests mapped to persisted
    *     relations
    * @param vsumHistorySaveSupplier memoized history snapshot
+   * @param reactionFileAccess whose reaction files may be attached
    */
   @Transactional
   public void update(
       String callerEmail,
       Map<MetaModelRelationRequest, MetaModelRelation> metaModelRelationRequestToRelation,
-      MemoizedSupplier<Boolean> vsumHistorySaveSupplier) {
+      MemoizedSupplier<Boolean> vsumHistorySaveSupplier,
+      ReactionFileAccess reactionFileAccess) {
     if (metaModelRelationRequestToRelation == null
         || metaModelRelationRequestToRelation.isEmpty()) {
       return;
@@ -163,7 +169,7 @@ public class FineGranularMetaModelRelationService {
                   Collectors.toMap(
                       Map.Entry::getKey,
                       e -> metaModelRelationRequestToRelation.get(e.getValue())));
-      this.create(callerEmail, map);
+      createOrUpdate(callerEmail, map, false, reactionFileAccess);
     }
 
     if (!toUpdateFineGranularMmr.isEmpty()) {
@@ -171,7 +177,7 @@ public class FineGranularMetaModelRelationService {
           toUpdateFineGranularMmr.entrySet().stream()
               .collect(
                   Collectors.toMap(Map.Entry::getKey, e -> e.getValue().getMetaModelRelation()));
-      this.update(callerEmail, map);
+      createOrUpdate(callerEmail, map, true, reactionFileAccess);
     }
   }
 
@@ -182,12 +188,13 @@ public class FineGranularMetaModelRelationService {
    * @param callerUserEmail the email of the caller
    * @param requestMap the map of requests to parent relations
    * @param allowUpdate whether an existing id may be updated
+   * @param reactionFileAccess whose reaction files may be attached
    */
-  @Transactional
   protected void createOrUpdate(
       String callerUserEmail,
       Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap,
-      boolean allowUpdate) {
+      boolean allowUpdate,
+      ReactionFileAccess reactionFileAccess) {
     if (requestMap == null || requestMap.isEmpty()) {
       return;
     }
@@ -220,9 +227,12 @@ public class FineGranularMetaModelRelationService {
       }
       if (request.getReactionFileStorageId() != null) {
         FileStorage existingFile =
-            fileStorageRepository
-                .findAttachableReactionFiles(
-                    Set.of(request.getReactionFileStorageId()), callerUserEmail, relation.getVsum())
+            reactionFileAccess
+                .findAttachable(
+                    fileStorageRepository,
+                    Set.of(request.getReactionFileStorageId()),
+                    callerUserEmail,
+                    relation.getVsum())
                 .stream()
                 .findFirst()
                 .orElseThrow(() -> new NotFoundException(REACTION_FILE_IDS_ID_NOT_FOUND_ERROR));

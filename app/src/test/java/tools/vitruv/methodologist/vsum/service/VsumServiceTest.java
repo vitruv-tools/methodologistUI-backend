@@ -1131,7 +1131,12 @@ class VsumServiceTest {
     when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(vsum));
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
     ArgumentCaptor<Runnable> beforeChange = ArgumentCaptor.forClass(Runnable.class);
-    when(vsumSyncService.applySyncChanges(eq(vsum), eq(owner), eq(put), beforeChange.capture()))
+    when(vsumSyncService.applySyncChanges(
+            eq(vsum),
+            eq(owner),
+            eq(put),
+            beforeChange.capture(),
+            eq(ReactionFileAccess.UPLOADED_BY_EDITORS)))
         .thenReturn(vsum);
 
     Vsum result = service.updateForService(1L, put);

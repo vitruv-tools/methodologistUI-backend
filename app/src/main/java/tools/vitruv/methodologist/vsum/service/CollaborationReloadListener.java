@@ -2,7 +2,7 @@ package tools.vitruv.methodologist.vsum.service;
 
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
@@ -103,7 +103,7 @@ public class CollaborationReloadListener {
    * @param id the id of the VSUM or user the notification is about
    * @param send sends the notification
    */
-  private void schedule(String notification, String subject, Long id, Consumer<Long> send) {
+  private void schedule(String notification, String subject, Long id, LongConsumer send) {
     if (!collaborationServiceApiHandler.isEnabled()) {
       return;
     }

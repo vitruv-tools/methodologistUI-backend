@@ -24,6 +24,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -35,13 +36,23 @@ import org.springframework.web.multipart.MultipartFile;
  * Checks on a real Tomcat that uploads above the multipart limits are answered with HTTP 413 and an
  * {@link ErrorResponse}. The limit is exceeded while Tomcat parses the request, before a controller
  * is chosen, which MockMvc cannot reproduce. Security and the database are left out of the context.
+ *
+ * <p>Tomcat answers before it has read the whole upload. By default it then reads at most 2 MB more
+ * and resets the connection, so whether the client still sees the 413 depends on timing. To keep
+ * the test deterministic, Tomcat is told to read the rest of the body ({@code max-swallow-size=-1})
+ * and the JDK client is used, which keeps sending the body while the early answer arrives; the
+ * Reactor Netty client that {@link RestClient#create()} would pick can hang on such answers. Tomcat
+ * listens on 127.0.0.1 only: on macOS a random port on all addresses can be one that another local
+ * program already holds on 127.0.0.1, and that program would then get the requests.
  */
 @SpringBootTest(
     classes = MaxUploadSizeExceededTest.TestApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = {
       "spring.servlet.multipart.max-file-size=1MB",
-      "spring.servlet.multipart.max-request-size=2MB"
+      "spring.servlet.multipart.max-request-size=2MB",
+      "server.tomcat.max-swallow-size=-1",
+      "server.address=127.0.0.1"
     })
 class MaxUploadSizeExceededTest {
 
@@ -63,7 +74,10 @@ class MaxUploadSizeExceededTest {
             return "model.ecore";
           }
         });
-    return RestClient.create("http://localhost:" + port)
+    return RestClient.builder()
+        .requestFactory(new JdkClientHttpRequestFactory())
+        .baseUrl("http://127.0.0.1:" + port)
+        .build()
         .post()
         .uri("/test/upload")
         .contentType(MediaType.MULTIPART_FORM_DATA)

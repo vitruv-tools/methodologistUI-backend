@@ -131,8 +131,12 @@ class VsumSyncServiceTest {
             fineGranularMetaModelRelationService,
             lowCodeReactionRequestMapper);
 
-    lenient().when(metaModelRelationService.create(any(), any(), any())).thenReturn(Map.of());
-    lenient().when(metaModelRelationService.update(any(), any(), any())).thenReturn(Map.of());
+    lenient()
+        .when(metaModelRelationService.create(any(), any(), any(), any()))
+        .thenReturn(Map.of());
+    lenient()
+        .when(metaModelRelationService.update(any(), any(), any(), any()))
+        .thenReturn(Map.of());
     lenient().when(vsumViewRepository.findAllByVsum(any(Vsum.class))).thenReturn(List.of());
     lenient()
         .when(vsumViewMetaModelRepository.findAllByVsumViewIn(anyList()))
@@ -175,6 +179,31 @@ class VsumSyncServiceTest {
   }
 
   @Test
+  void applySyncChanges_passesReactionFileAccessToTheRelationServices() {
+    Vsum vsum = new Vsum();
+    vsum.setId(2L);
+    vsum.setMetaModelRelations(new java.util.HashSet<>());
+    vsum.setVsumMetaModels(new java.util.HashSet<>());
+    User owner = new User();
+    String email = "u@ex.com";
+    owner.setEmail(email);
+
+    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
+    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
+
+    MetaModelRelationRequest req = new MetaModelRelationRequest(100L, 200L, 777L);
+    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
+    put.setMetaModelRelationRequests(List.of(req));
+
+    service.applySyncChanges(vsum, owner, put, () -> {}, ReactionFileAccess.UPLOADED_BY_EDITORS);
+
+    verify(metaModelRelationService)
+        .create(email, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_EDITORS);
+    verify(fineGranularMetaModelRelationService)
+        .update(eq(email), any(), any(), eq(ReactionFileAccess.UPLOADED_BY_EDITORS));
+  }
+
+  @Test
   void applySyncChanges_createsRelations_whenNewPairsAppear_andWritesHistory() {
     Vsum vsum = new Vsum();
     vsum.setId(2L);
@@ -193,7 +222,8 @@ class VsumSyncServiceTest {
 
     service.applySyncChanges(vsum, owner, put, true);
 
-    verify(metaModelRelationService).create(email, vsum, List.of(req));
+    verify(metaModelRelationService)
+        .create(email, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_CALLER);
     verify(vsumHistoryService).create(vsum, owner);
     verify(vsumRepository).save(vsum);
   }
@@ -293,7 +323,8 @@ class VsumSyncServiceTest {
     verify(vsumMetaModelService).remove(vsum, List.of(v42));
     verify(vsumMetaModelService).create(vsum, Set.of(43L));
     verify(metaModelRelationService).delete(List.of(r30And40));
-    verify(metaModelRelationService).create(email, vsum, List.of(addRelationReq));
+    verify(metaModelRelationService)
+        .create(email, vsum, List.of(addRelationReq), ReactionFileAccess.UPLOADED_BY_CALLER);
     verify(vsumHistoryService).create(vsum, owner);
     verify(vsumRepository).save(vsum);
   }
@@ -318,7 +349,7 @@ class VsumSyncServiceTest {
     put.setMetaModelRelationRequests(List.of(new MetaModelRelationRequest(100L, 200L, 999L)));
     Runnable beforeChange = mock(Runnable.class);
 
-    service.applySyncChanges(vsum, owner, put, beforeChange);
+    service.applySyncChanges(vsum, owner, put, beforeChange, ReactionFileAccess.UPLOADED_BY_CALLER);
 
     InOrder inOrder = inOrder(beforeChange, metaModelRelationService);
     inOrder.verify(beforeChange).run();
@@ -340,7 +371,12 @@ class VsumSyncServiceTest {
     when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
     Runnable beforeChange = mock(Runnable.class);
 
-    service.applySyncChanges(vsum, owner, new VsumSyncChangesPutRequest(), beforeChange);
+    service.applySyncChanges(
+        vsum,
+        owner,
+        new VsumSyncChangesPutRequest(),
+        beforeChange,
+        ReactionFileAccess.UPLOADED_BY_CALLER);
 
     verifyNoInteractions(beforeChange);
     verifyNoInteractions(vsumHistoryService);
@@ -377,8 +413,8 @@ class VsumSyncServiceTest {
     verify(vsumMetaModelService, never()).remove(any(), any());
     verify(vsumMetaModelService, never()).create(any(), any());
     verify(metaModelRelationService, never()).delete(any());
-    verify(metaModelRelationService, never()).create(any(), any(), any());
-    verify(metaModelRelationService, never()).update(any(), any(), any());
+    verify(metaModelRelationService, never()).create(any(), any(), any(), any());
+    verify(metaModelRelationService, never()).update(any(), any(), any(), any());
     verify(vsumHistoryService, never()).create(any(), any());
     verify(vsumRepository).save(vsum);
   }
@@ -403,15 +439,19 @@ class VsumSyncServiceTest {
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
     put.setMetaModelRelationRequests(List.of(updated));
 
-    when(metaModelRelationService.update(any(), eq(vsum), any())).thenReturn(Map.of(updated, r12));
+    when(metaModelRelationService.update(any(), eq(vsum), any(), any()))
+        .thenReturn(Map.of(updated, r12));
 
     service.applySyncChanges(vsum, owner, put, true);
 
     verify(metaModelRelationService, never()).delete(any());
-    verify(metaModelRelationService, never()).create(any(), any(), any());
-    verify(metaModelRelationService).update(email, vsum, Map.of(updated, r12));
+    verify(metaModelRelationService, never()).create(any(), any(), any(), any());
+    verify(metaModelRelationService)
+        .update(email, vsum, Map.of(updated, r12), ReactionFileAccess.UPLOADED_BY_CALLER);
     verify(vsumHistoryService).create(vsum, owner);
-    verify(fineGranularMetaModelRelationService).update(eq(email), eq(Map.of(updated, r12)), any());
+    verify(fineGranularMetaModelRelationService)
+        .update(
+            eq(email), eq(Map.of(updated, r12)), any(), eq(ReactionFileAccess.UPLOADED_BY_CALLER));
   }
 
   @Test
@@ -441,7 +481,8 @@ class VsumSyncServiceTest {
     createdView.setId(991L);
     when(vsumViewService.findNeoJoinFile(90L)).thenReturn(neoJoinFile(90L, "Brake.nj"));
     when(vsumViewService.create(vsum, 90L, "Brake", null)).thenReturn(createdView);
-    when(metaModelRelationService.update(any(), eq(vsum), any())).thenReturn(Map.of(updated, r12));
+    when(metaModelRelationService.update(any(), eq(vsum), any(), any()))
+        .thenReturn(Map.of(updated, r12));
 
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
     put.setMetaModelIds(List.of(1L, 2L));
@@ -451,8 +492,11 @@ class VsumSyncServiceTest {
 
     service.applySyncChanges(vsum, owner, put, true);
 
-    verify(metaModelRelationService).update(email, vsum, Map.of(updated, r12));
-    verify(fineGranularMetaModelRelationService).update(eq(email), eq(Map.of(updated, r12)), any());
+    verify(metaModelRelationService)
+        .update(email, vsum, Map.of(updated, r12), ReactionFileAccess.UPLOADED_BY_CALLER);
+    verify(fineGranularMetaModelRelationService)
+        .update(
+            eq(email), eq(Map.of(updated, r12)), any(), eq(ReactionFileAccess.UPLOADED_BY_CALLER));
     verify(vsumViewService).create(vsum, 90L, "Brake", null);
     verify(vsumHistoryService, times(1)).create(vsum, owner);
     verify(vsumRepository).save(vsum);
@@ -1280,7 +1324,11 @@ class VsumSyncServiceTest {
     Runnable beforeChange = mock(Runnable.class);
 
     service.applySyncChanges(
-        vsum, new User(), VsumSyncChangesPutRequest.builder().layout(layout).build(), beforeChange);
+        vsum,
+        new User(),
+        VsumSyncChangesPutRequest.builder().layout(layout).build(),
+        beforeChange,
+        ReactionFileAccess.UPLOADED_BY_CALLER);
 
     assertThat(vsum.getLayout()).isEqualTo(layout);
     verifyNoInteractions(beforeChange);

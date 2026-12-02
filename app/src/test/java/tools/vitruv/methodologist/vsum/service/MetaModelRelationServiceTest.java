@@ -2,9 +2,11 @@ package tools.vitruv.methodologist.vsum.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -80,7 +82,7 @@ class MetaModelRelationServiceTest {
     when(fileStorageRepository.findAttachableReactionFiles(anySet(), eq(CALLER), eq(vsum)))
         .thenReturn(List.of(file));
 
-    service.create(CALLER, vsum, List.of(req));
+    service.create(CALLER, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_CALLER);
 
     ArgumentCaptor<List<MetaModelRelation>> captor = ArgumentCaptor.forClass(List.class);
     verify(metaModelRelationRepository).saveAll(captor.capture());
@@ -141,6 +143,51 @@ class MetaModelRelationServiceTest {
   }
 
   @Test
+  void create_attachesReactionFileOfAnEditor_whenEditorsFilesAreAllowed() {
+    MetaModel sourceMM =
+        MetaModel.builder().id(10L).source(MetaModel.builder().id(100L).build()).build();
+    MetaModel targetMM =
+        MetaModel.builder().id(20L).source(MetaModel.builder().id(200L).build()).build();
+    VsumMetaModel vmm1 = new VsumMetaModel(null, vsum, sourceMM, "source", null, null, null);
+    VsumMetaModel vmm2 = new VsumMetaModel(null, vsum, targetMM, "target", null, null, null);
+    FileStorage file = FileStorage.builder().id(300L).type(FileEnumType.REACTION).build();
+    MetaModelRelationRequest req = new MetaModelRelationRequest(100L, 200L, 300L);
+
+    when(vsumMetaModelRepository.findAllByVsumAndMetaModel_source_idIn(eq(vsum), anySet()))
+        .thenReturn(List.of(vmm1, vmm2));
+    when(fileStorageRepository.findReactionFilesAttachableByEditors(Set.of(300L), vsum))
+        .thenReturn(List.of(file));
+
+    Map<MetaModelRelationRequest, MetaModelRelation> created =
+        service.create(CALLER, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_EDITORS);
+
+    verify(fileStorageRepository, never()).findAttachableReactionFiles(any(), any(), any());
+    assertThat(created.get(req).getReactionFileStorage()).isSameAs(file);
+  }
+
+  @Test
+  void create_throwsNotFound_whenReactionFileNotAttachableByEditors() {
+    MetaModel mm = MetaModel.builder().id(10L).source(MetaModel.builder().id(111L).build()).build();
+    MetaModel other =
+        MetaModel.builder().id(20L).source(MetaModel.builder().id(222L).build()).build();
+    VsumMetaModel vmm1 = new VsumMetaModel(null, vsum, mm, "model", null, null, null);
+    VsumMetaModel vmm2 = new VsumMetaModel(null, vsum, other, "other", null, null, null);
+    MetaModelRelationRequest req = new MetaModelRelationRequest(111L, 222L, 333L);
+
+    when(vsumMetaModelRepository.findAllByVsumAndMetaModel_source_idIn(eq(vsum), anySet()))
+        .thenReturn(List.of(vmm1, vmm2));
+    when(fileStorageRepository.findReactionFilesAttachableByEditors(Set.of(333L), vsum))
+        .thenReturn(List.of());
+
+    List<MetaModelRelationRequest> requests = List.of(req);
+
+    assertThrows(
+        NotFoundException.class,
+        () -> service.create(CALLER, vsum, requests, ReactionFileAccess.UPLOADED_BY_EDITORS));
+    verifyNoInteractions(metaModelRelationRepository);
+  }
+
+  @Test
   void create_throwsNotFound_whenMetaModelMissing() {
     MetaModelRelationRequest req = new MetaModelRelationRequest(111L, 222L, 333L);
 
@@ -149,7 +196,9 @@ class MetaModelRelationServiceTest {
 
     List<MetaModelRelationRequest> requests = List.of(req);
 
-    assertThrows(NotFoundException.class, () -> service.create(CALLER, vsum, requests));
+    assertThrows(
+        NotFoundException.class,
+        () -> service.create(CALLER, vsum, requests, ReactionFileAccess.UPLOADED_BY_CALLER));
   }
 
   @Test
@@ -166,7 +215,9 @@ class MetaModelRelationServiceTest {
 
     List<MetaModelRelationRequest> requests = List.of(req);
 
-    assertThrows(NotFoundException.class, () -> service.create(CALLER, vsum, requests));
+    assertThrows(
+        NotFoundException.class,
+        () -> service.create(CALLER, vsum, requests, ReactionFileAccess.UPLOADED_BY_CALLER));
     verifyNoInteractions(metaModelRelationRepository);
   }
 
@@ -188,7 +239,7 @@ class MetaModelRelationServiceTest {
     when(fileStorageRepository.findAttachableReactionFiles(anySet(), eq(CALLER), eq(vsum)))
         .thenReturn(List.of(file));
 
-    service.create(CALLER, vsum, List.of(r1, r2));
+    service.create(CALLER, vsum, List.of(r1, r2), ReactionFileAccess.UPLOADED_BY_CALLER);
 
     verify(metaModelRelationRepository)
         .saveAll(
@@ -202,7 +253,7 @@ class MetaModelRelationServiceTest {
 
   @Test
   void create_doesNothing_whenEmptyInput() {
-    service.create(CALLER, vsum, List.of());
+    service.create(CALLER, vsum, List.of(), ReactionFileAccess.UPLOADED_BY_CALLER);
     verifyNoInteractions(
         vsumMetaModelRepository, fileStorageRepository, metaModelRelationRepository);
   }
@@ -239,7 +290,7 @@ class MetaModelRelationServiceTest {
     when(vsumMetaModelRepository.findAllByVsumAndMetaModel_source_idIn(eq(vsum), anySet()))
         .thenReturn(List.of(vmm1, vmm2));
 
-    service.create(CALLER, vsum, List.of(req));
+    service.create(CALLER, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_CALLER);
 
     ArgumentCaptor<List<MetaModelRelation>> captor = ArgumentCaptor.forClass(List.class);
     verify(metaModelRelationRepository).saveAll(captor.capture());
@@ -268,7 +319,8 @@ class MetaModelRelationServiceTest {
 
     List<MetaModelRelationRequest> requests = List.of(req);
     assertThrows(
-        MetaModelRelationCreationException.class, () -> service.create(CALLER, vsum, requests));
+        MetaModelRelationCreationException.class,
+        () -> service.create(CALLER, vsum, requests, ReactionFileAccess.UPLOADED_BY_CALLER));
     verifyNoInteractions(metaModelRelationRepository);
   }
 
@@ -303,7 +355,7 @@ class MetaModelRelationServiceTest {
     when(vsumMetaModelRepository.findAllByVsumAndMetaModel_source_idIn(eq(vsum), anySet()))
         .thenReturn(List.of(vmm1, vmm2));
 
-    service.update(CALLER, vsum, Map.of(req, existing));
+    service.update(CALLER, vsum, Map.of(req, existing), ReactionFileAccess.UPLOADED_BY_CALLER);
 
     ArgumentCaptor<List<MetaModelRelation>> captor = ArgumentCaptor.forClass(List.class);
     verify(metaModelRelationRepository).saveAll(captor.capture());
@@ -345,7 +397,8 @@ class MetaModelRelationServiceTest {
 
     assertThrows(
         MetaModelRelationCreationException.class,
-        () -> service.update(CALLER, vsum, requestToRelation));
+        () ->
+            service.update(CALLER, vsum, requestToRelation, ReactionFileAccess.UPLOADED_BY_CALLER));
     verifyNoInteractions(metaModelRelationRepository);
   }
 
@@ -384,7 +437,8 @@ class MetaModelRelationServiceTest {
     Map<MetaModelRelationRequest, MetaModelRelation> requestToRelation = Map.of(req, existing);
     assertThrows(
         MetaModelRelationCreationException.class,
-        () -> service.update(CALLER, vsum, requestToRelation));
+        () ->
+            service.update(CALLER, vsum, requestToRelation, ReactionFileAccess.UPLOADED_BY_CALLER));
     verifyNoInteractions(metaModelRelationRepository);
   }
 }

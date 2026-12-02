@@ -197,11 +197,12 @@ public class VsumService {
    * project.
    *
    * <p>The merged changes can't be attributed to one user, so the VSUM's owner is the acting user,
-   * e.g. as owner of generated reaction files and creator of history entries. Because the
-   * collaboration server saves every few seconds, a change creates a history entry only when one is
-   * due, see {@link VsumHistoryService#createBeforeCollaborationWriteback(Vsum)}. No {@link
-   * VsumChangedByUserEvent} is published, since the collaboration server made the change itself and
-   * needs no reload.
+   * e.g. as owner of generated reaction files and creator of history entries. For the same reason,
+   * relations may use reaction files that any owner or member of the VSUM uploaded, not only the
+   * owner's, see {@link ReactionFileAccess#UPLOADED_BY_EDITORS}. Because the collaboration server
+   * saves every few seconds, a change creates a history entry only when one is due, see {@link
+   * VsumHistoryService#createBeforeCollaborationWriteback(Vsum)}. No {@link VsumChangedByUserEvent}
+   * is published, since the collaboration server made the change itself and needs no reload.
    *
    * @param id the identifier of the VSUM to update
    * @param vsumSyncChangesPutRequest DTO describing desired meta-model ids and relation definitions
@@ -216,7 +217,8 @@ public class VsumService {
             vsum,
             vsum.getUser(),
             vsumSyncChangesPutRequest,
-            () -> vsumHistoryService.createBeforeCollaborationWriteback(vsum));
+            () -> vsumHistoryService.createBeforeCollaborationWriteback(vsum),
+            ReactionFileAccess.UPLOADED_BY_EDITORS);
     requestValidationAfterCommit(id);
     return updatedVsum;
   }
