@@ -79,6 +79,14 @@ public class VsumBuild {
   @Column(columnDefinition = "jsonb")
   private List<BuildProblem> problems;
 
+  /**
+   * Names of the constraint rule sets this build was made with; {@code null} if unknown, e.g. for
+   * builds of a version's copies or builds made before the names were recorded.
+   */
+  @Type(JsonType.class)
+  @Column(columnDefinition = "jsonb")
+  private List<String> constraintRuleSets;
+
   /** The built fat JAR; {@code null} until the build succeeds or after retention removed it. */
   @ManyToOne(fetch = FetchType.LAZY)
   @JoinColumn(name = "artifact_id")

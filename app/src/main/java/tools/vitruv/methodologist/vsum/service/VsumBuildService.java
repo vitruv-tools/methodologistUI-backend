@@ -162,7 +162,14 @@ public class VsumBuildService {
               if (!force) {
                 Optional<VsumBuild> reusable = findReusable(vsum, fingerprint);
                 if (reusable.isPresent()) {
-                  return new BuildRequest(vsumBuildMapper.toResponse(reusable.get()), false);
+                  VsumBuild build = reusable.get();
+                  if (build.getConstraintRuleSets() == null) {
+                    // Same fingerprint as the current inputs, so their rule sets are the built
+                    // ones.
+                    build.setConstraintRuleSets(inputCollector.collectConstraintRuleSetNames(vsum));
+                    vsumBuildRepository.save(build);
+                  }
+                  return new BuildRequest(vsumBuildMapper.toResponse(build), false);
                 }
               }
               Optional<VsumBuild> inFlight =
@@ -469,6 +476,10 @@ public class VsumBuildService {
             if (twin.isPresent()) {
               build.setArtifact(twin.get().getArtifact());
               build.setFingerprint(fingerprint);
+              build.setConstraintRuleSets(
+                  version.isPresent()
+                      ? twin.get().getConstraintRuleSets()
+                      : inputCollector.collectConstraintRuleSetNames(build.getVsum()));
               build.setStatus(VsumBuildStatus.SUCCEEDED);
               build.setStartedAt(now);
               build.setFinishedAt(now);
@@ -480,6 +491,11 @@ public class VsumBuildService {
 
           // The inputs may have changed since the request; record what is actually built.
           build.setFingerprint(fingerprint);
+          if (version.isEmpty()) {
+            // A version's copies do not carry rule set names; its build leaves them unknown.
+            build.setConstraintRuleSets(
+                inputCollector.collectConstraintRuleSetNames(build.getVsum()));
+          }
           build.setStatus(VsumBuildStatus.RUNNING);
           build.setStartedAt(now);
           vsumBuildRepository.save(build);

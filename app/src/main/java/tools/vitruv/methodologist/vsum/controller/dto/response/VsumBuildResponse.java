@@ -37,6 +37,13 @@ public class VsumBuildResponse {
   @JsonInclude(JsonInclude.Include.NON_NULL)
   private List<BuildProblem> problems;
 
+  /**
+   * Names of the constraint rule sets the build was made with; absent if they are not known, e.g.
+   * for builds of a published version.
+   */
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  private List<String> constraintRuleSets;
+
   private String requestedBy;
   private Instant createdAt;
   private Instant startedAt;
