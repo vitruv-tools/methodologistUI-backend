@@ -1,8 +1,11 @@
 package tools.vitruv.methodologist.vsum.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
@@ -168,22 +171,108 @@ class VsumMetaModelServiceTest {
     meta2.setEcoreFile(new FileStorage());
     meta2.setGenModelFile(new FileStorage());
 
+    MetaModel removedMeta = MetaModel.builder().id(3L).name("m3").build();
+    removedMeta.setEcoreFile(new FileStorage());
+    removedMeta.setGenModelFile(new FileStorage());
+
     Vsum vsum = new Vsum();
+    vsum.setId(5L);
     VsumMetaModel vmm1 = VsumMetaModel.builder().vsum(vsum).metaModel(meta1).build();
     VsumMetaModel vmm2 = VsumMetaModel.builder().vsum(vsum).metaModel(meta2).build();
+    VsumMetaModel removed =
+        VsumMetaModel.builder()
+            .vsum(vsum)
+            .metaModel(removedMeta)
+            .removedAt(java.time.Instant.EPOCH)
+            .build();
 
     vsum.setVsumMetaModels(Set.of(vmm1, vmm2));
+    when(vsumMetaModelRepository.findRemovedByVsumId(5L)).thenReturn(List.of(removed));
 
     service.delete(vsum);
 
     verify(vsumMetaModelRepository).deleteVsumMetaModelByVsum(vsum);
+    verify(vsumMetaModelRepository).deleteAll(List.of(removed));
 
     ArgumentCaptor<List<MetaModel>> captor = ArgumentCaptor.forClass(List.class);
     verify(metaModelRepository).deleteAll(captor.capture());
 
-    assertThat(captor.getValue()).extracting(MetaModel::getId).containsExactlyInAnyOrder(1L, 2L);
+    assertThat(captor.getValue())
+        .extracting(MetaModel::getId)
+        .containsExactlyInAnyOrder(1L, 2L, 3L);
 
+    verify(vsumMetaModelRepository).findRemovedByVsumId(5L);
     verifyNoMoreInteractions(vsumMetaModelRepository, metaModelService);
+  }
+
+  @Test
+  void remove_marksLinksRemoved_keepsCopies_andDetachesFromVsum() {
+    Vsum vsum = newVsumWithUserEmail("alice@example.com");
+    MetaModel cloned = newClonedMetaModel(100L, newOriginalMetaModel(10L));
+    VsumMetaModel link = vsumMetaModel(vsum, cloned);
+    vsum.getVsumMetaModels().add(link);
+
+    service.remove(vsum, List.of(link));
+
+    assertThat(link.getRemovedAt()).isNotNull();
+    assertThat(link.getMetaModel()).isSameAs(cloned);
+    assertThat(vsum.getVsumMetaModels()).isEmpty();
+    verify(vsumMetaModelRepository).saveAll(List.of(link));
+    verify(metaModelRepository, never()).deleteAll(any());
+    verifyNoInteractions(fileStorageService);
+  }
+
+  @Test
+  void restore_bringsBackRemovedLinksWithTheirCopies_andAppliesTheName() {
+    Vsum vsum = newVsumWithUserEmail("alice@example.com");
+    vsum.setId(5L);
+    MetaModel cloned = newClonedMetaModel(100L, newOriginalMetaModel(10L));
+    VsumMetaModel removed = vsumMetaModel(vsum, cloned);
+    removed.setName("old");
+    removed.setRemovedAt(java.time.Instant.EPOCH);
+    MetaModel otherClone = newClonedMetaModel(200L, newOriginalMetaModel(20L));
+    VsumMetaModel otherRemoved = vsumMetaModel(vsum, otherClone);
+    otherRemoved.setRemovedAt(java.time.Instant.EPOCH);
+    when(vsumMetaModelRepository.findRemovedByVsumId(5L))
+        .thenReturn(List.of(removed, otherRemoved));
+
+    Set<Long> restored = service.restore(vsum, Set.of(10L, 30L), Map.of(10L, "new"));
+
+    assertThat(restored).containsExactly(10L);
+    assertThat(removed.getRemovedAt()).isNull();
+    assertThat(removed.getMetaModel()).isSameAs(cloned);
+    assertThat(removed.getName()).isEqualTo("new");
+    assertThat(otherRemoved.getRemovedAt()).isNotNull();
+    assertThat(vsum.getVsumMetaModels()).containsExactly(removed);
+    verify(vsumMetaModelRepository).saveAll(List.of(removed));
+    verify(entityManager).flush();
+    verifyNoInteractions(metaModelService);
+  }
+
+  @Test
+  void restore_keepsTheStoredName_whenNoneIsGiven() {
+    Vsum vsum = newVsumWithUserEmail("alice@example.com");
+    vsum.setId(5L);
+    VsumMetaModel removed =
+        vsumMetaModel(vsum, newClonedMetaModel(100L, newOriginalMetaModel(10L)));
+    removed.setName("stored");
+    removed.setRemovedAt(java.time.Instant.EPOCH);
+    when(vsumMetaModelRepository.findRemovedByVsumId(5L)).thenReturn(List.of(removed));
+
+    service.restore(vsum, Set.of(10L), Map.of());
+
+    assertThat(removed.getName()).isEqualTo("stored");
+  }
+
+  @Test
+  void restore_doesNothing_withoutRemovedLinks() {
+    Vsum vsum = newVsumWithUserEmail("alice@example.com");
+    vsum.setId(5L);
+
+    assertThat(service.restore(vsum, Set.of(10L), Map.of())).isEmpty();
+
+    verify(vsumMetaModelRepository, never()).saveAll(any());
+    verifyNoInteractions(entityManager);
   }
 
   /**

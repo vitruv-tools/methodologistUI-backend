@@ -139,34 +139,6 @@ public class VsumSyncService {
         normalizeMetaModelRelationRequests(
             vsumSyncChangesPutRequest.getMetaModelRelationRequests());
 
-    List<MetaModelRelation> existingMetaModelRelation =
-        metaModelRelationRepository.findAllByVsum(vsum);
-
-    Set<String> desiredMetaModelRelationPairs =
-        desiredMetaModelRelation.stream()
-            .map(request -> request.getSourceId() + ":" + request.getTargetId())
-            .collect(Collectors.toSet());
-
-    Map<String, MetaModelRelation> existingByPair = new HashMap<>();
-    for (MetaModelRelation metaModelRelation : existingMetaModelRelation) {
-      String key =
-          metaModelRelation.getSource().getSource().getId()
-              + ":"
-              + metaModelRelation.getTarget().getSource().getId();
-      existingByPair.put(key, metaModelRelation);
-    }
-
-    Set<String> existingMetaModelRelationPairs = new HashSet<>(existingByPair.keySet());
-
-    Set<String> toRemoveMetaModelRelation = new HashSet<>(existingMetaModelRelationPairs);
-    toRemoveMetaModelRelation.removeAll(desiredMetaModelRelationPairs);
-
-    Set<String> toAddMetaModelRelation = new HashSet<>(desiredMetaModelRelationPairs);
-    toAddMetaModelRelation.removeAll(existingMetaModelRelationPairs);
-
-    Map<MetaModelRelationRequest, MetaModelRelation> toUpdateMetaModelRelation =
-        changedMetaModelRelations(desiredMetaModelRelation, existingByPair);
-
     List<Long> metaModelIds = vsumSyncChangesPutRequest.getMetaModelIds();
     List<VsumMetaModel> existingVsumMetaModel = vsumMetaModelRepository.findAllByVsum(vsum);
     Map<Long, String> desiredMetaModelNames =
@@ -183,11 +155,26 @@ public class VsumSyncService {
             ? existingVsumMetaModelIds
             : metaModelIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
 
+    Set<Long> permanentlyDeletedIds =
+        normalizeIds(vsumSyncChangesPutRequest.getPermanentlyDeletedMetaModelIds());
+    permanentlyDeletedIds.removeAll(desiredMetaModelIds);
+    List<VsumMetaModel> permanentlyDeletedVsumMetaModels =
+        permanentlyDeletedVsumMetaModels(vsum, existingVsumMetaModel, permanentlyDeletedIds);
+
     Set<Long> toRemoveVsumMetaModelIds = new HashSet<>(existingVsumMetaModelIds);
     toRemoveVsumMetaModelIds.removeAll(desiredMetaModelIds);
+    toRemoveVsumMetaModelIds.removeAll(permanentlyDeletedIds);
 
     Set<Long> toAddVsumMetaModelIds = new HashSet<>(desiredMetaModelIds);
     toAddVsumMetaModelIds.removeAll(existingVsumMetaModelIds);
+
+    RelationSyncPlan relationSyncPlan =
+        planRelations(
+            vsum,
+            desiredMetaModelRelation,
+            normalizeMetaModelRelationRequests(
+                vsumSyncChangesPutRequest.getRemovedMetaModelRelationRequests()),
+            permanentlyDeletedIds);
 
     List<VsumMetaModel> renamedVsumMetaModels =
         existingVsumMetaModel.stream()
@@ -205,12 +192,11 @@ public class VsumSyncService {
         buildViewSyncPlan(vsum, vsumSyncChangesPutRequest.getViewRequests(), desiredMetaModelIds);
 
     boolean hasAnyChanges =
-        !toRemoveMetaModelRelation.isEmpty()
+        relationSyncPlan.hasChanges()
             || !toRemoveVsumMetaModelIds.isEmpty()
+            || !permanentlyDeletedVsumMetaModels.isEmpty()
             || !toAddVsumMetaModelIds.isEmpty()
             || !renamedVsumMetaModels.isEmpty()
-            || !toAddMetaModelRelation.isEmpty()
-            || !toUpdateMetaModelRelation.isEmpty()
             || viewSyncPlan.hasChanges();
 
     MemoizedSupplier<Boolean> vsumHistorySaveSupplier =
@@ -224,17 +210,27 @@ public class VsumSyncService {
       vsumHistorySaveSupplier.get();
     }
 
-    removeMetaModelRelations(vsum, toRemoveMetaModelRelation, existingByPair);
+    removeMetaModelRelations(vsum, relationSyncPlan);
 
     removeViews(vsum, viewSyncPlan);
 
     removeVsumMetaModels(vsum, existingVsumMetaModel, toRemoveVsumMetaModelIds);
+
+    if (!permanentlyDeletedVsumMetaModels.isEmpty()) {
+      vsumMetaModelService.delete(vsum, permanentlyDeletedVsumMetaModels);
+    }
 
     addVsumMetaModels(vsum, toAddVsumMetaModelIds, desiredMetaModelNames);
 
     renameVsumMetaModels(renamedVsumMetaModels, desiredMetaModelNames);
 
     addViews(vsum, viewSyncPlan);
+
+    metaModelRelationService.restore(vsum, relationSyncPlan.toRestore());
+
+    Map<MetaModelRelationRequest, MetaModelRelation> toUpdateMetaModelRelation =
+        relationSyncPlan.toUpdate();
+    Set<String> toAddMetaModelRelation = relationSyncPlan.toAddPairs();
 
     Map<MetaModelRelationRequest, MetaModelRelation> requestToRelation =
         new HashMap<>(toUpdateMetaModelRelation);
@@ -266,44 +262,185 @@ public class VsumSyncService {
     return changed;
   }
 
-  private void removeMetaModelRelations(
-      Vsum vsum, Set<String> toRemovePairs, Map<String, MetaModelRelation> existingByPair) {
-    if (toRemovePairs.isEmpty()) {
-      return;
+  /**
+   * Plans the changes of the VSUM's relations, one per pair of meta models.
+   *
+   * <ul>
+   *   <li>A desired pair updates the relation of that pair, restores it if it was removed, or
+   *       creates it.
+   *   <li>A relation the request leaves out is kept as removed if the request lists it as removed,
+   *       and deleted otherwise. So is a removed relation.
+   *   <li>Relations of permanently deleted meta models are deleted.
+   * </ul>
+   */
+  private RelationSyncPlan planRelations(
+      Vsum vsum,
+      List<MetaModelRelationRequest> desired,
+      List<MetaModelRelationRequest> removedRequests,
+      Set<Long> permanentlyDeletedIds) {
+    Map<String, MetaModelRelation> existingByPair =
+        byPair(metaModelRelationRepository.findAllByVsum(vsum));
+    Map<String, MetaModelRelation> removedByPair =
+        byPair(metaModelRelationRepository.findRemovedByVsumId(vsum.getId()));
+    Set<String> desiredPairs =
+        desired.stream().map(VsumSyncService::pairKey).collect(Collectors.toSet());
+    Set<String> keptRemovedPairs =
+        removedRequests.stream().map(VsumSyncService::pairKey).collect(Collectors.toSet());
+
+    List<MetaModelRelation> toDelete = new ArrayList<>();
+    List<MetaModelRelation> toMarkRemoved = new ArrayList<>();
+    existingByPair.forEach(
+        (pair, relation) -> {
+          if (desiredPairs.contains(pair) && !touches(relation, permanentlyDeletedIds)) {
+            return;
+          }
+          if (keptRemovedPairs.contains(pair) && !touches(relation, permanentlyDeletedIds)) {
+            toMarkRemoved.add(relation);
+          } else {
+            toDelete.add(relation);
+          }
+        });
+
+    Map<String, MetaModelRelation> toRestore = new HashMap<>();
+    removedByPair.forEach(
+        (pair, relation) -> {
+          if (touches(relation, permanentlyDeletedIds)) {
+            toDelete.add(relation);
+          } else if (desiredPairs.contains(pair)) {
+            toRestore.put(pair, relation);
+          } else if (!keptRemovedPairs.contains(pair)) {
+            toDelete.add(relation);
+          }
+        });
+
+    Map<String, MetaModelRelation> existingOrRestored = new HashMap<>(existingByPair);
+    existingOrRestored.putAll(toRestore);
+    Set<String> toAddPairs = new HashSet<>(desiredPairs);
+    toAddPairs.removeAll(existingOrRestored.keySet());
+
+    return new RelationSyncPlan(
+        toDelete,
+        toMarkRemoved,
+        List.copyOf(toRestore.values()),
+        toAddPairs,
+        changedMetaModelRelations(desired, existingOrRestored));
+  }
+
+  private static Map<String, MetaModelRelation> byPair(List<MetaModelRelation> relations) {
+    Map<String, MetaModelRelation> byPair = new HashMap<>();
+    for (MetaModelRelation relation : relations) {
+      byPair.put(
+          relation.getSource().getSource().getId() + ":" + relation.getTarget().getSource().getId(),
+          relation);
     }
-    List<MetaModelRelation> deletions = toRemovePairs.stream().map(existingByPair::get).toList();
-    metaModelRelationService.delete(deletions);
-    if (vsum.getMetaModelRelations() != null) {
-      deletions.forEach(vsum.getMetaModelRelations()::remove);
+    return byPair;
+  }
+
+  private static String pairKey(MetaModelRelationRequest request) {
+    return request.getSourceId() + ":" + request.getTargetId();
+  }
+
+  /** Whether a relation connects a meta model whose library ID is in {@code metaModelIds}. */
+  private static boolean touches(MetaModelRelation relation, Set<Long> metaModelIds) {
+    return metaModelIds.contains(relation.getSource().getSource().getId())
+        || metaModelIds.contains(relation.getTarget().getSource().getId());
+  }
+
+  /** Deletes the relations the plan deletes, and marks those it keeps as removed. */
+  private void removeMetaModelRelations(Vsum vsum, RelationSyncPlan plan) {
+    if (!plan.toDelete().isEmpty()) {
+      metaModelRelationService.delete(plan.toDelete());
+      if (vsum.getMetaModelRelations() != null) {
+        plan.toDelete().forEach(vsum.getMetaModelRelations()::remove);
+      }
+    }
+    metaModelRelationService.remove(vsum, plan.toMarkRemoved());
+  }
+
+  /**
+   * Returns the links, removed ones included, of the meta models to delete for good.
+   *
+   * @param vsum the VSUM
+   * @param existing the links that are not removed
+   * @param permanentlyDeletedIds library IDs of the meta models to delete
+   */
+  private List<VsumMetaModel> permanentlyDeletedVsumMetaModels(
+      Vsum vsum, List<VsumMetaModel> existing, Set<Long> permanentlyDeletedIds) {
+    if (permanentlyDeletedIds.isEmpty()) {
+      return List.of();
+    }
+    List<VsumMetaModel> links = new ArrayList<>(existing);
+    links.addAll(vsumMetaModelRepository.findRemovedByVsumId(vsum.getId()));
+    return links.stream()
+        .filter(link -> permanentlyDeletedIds.contains(link.getMetaModel().getSource().getId()))
+        .toList();
+  }
+
+  private static Set<Long> normalizeIds(List<Long> ids) {
+    if (ids == null) {
+      return new HashSet<>();
+    }
+    return ids.stream().filter(Objects::nonNull).collect(Collectors.toCollection(HashSet::new));
+  }
+
+  /**
+   * The planned changes of a VSUM's relations; see {@link #planRelations}.
+   *
+   * @param toDelete relations to delete
+   * @param toMarkRemoved relations to keep as removed
+   * @param toRestore removed relations to restore before they are updated
+   * @param toAddPairs pairs of library IDs ({@code source:target}) to create relations for
+   * @param toUpdate desired requests whose relation, existing or restored, has to change
+   */
+  private record RelationSyncPlan(
+      List<MetaModelRelation> toDelete,
+      List<MetaModelRelation> toMarkRemoved,
+      List<MetaModelRelation> toRestore,
+      Set<String> toAddPairs,
+      Map<MetaModelRelationRequest, MetaModelRelation> toUpdate) {
+
+    boolean hasChanges() {
+      return !toDelete.isEmpty()
+          || !toMarkRemoved.isEmpty()
+          || !toRestore.isEmpty()
+          || !toAddPairs.isEmpty()
+          || !toUpdate.isEmpty();
     }
   }
 
+  /**
+   * Removes the meta models the request leaves out. They are only marked as removed, so adding them
+   * back restores the VSUM's copies with their changes (see {@link #addVsumMetaModels}).
+   */
   private void removeVsumMetaModels(
       Vsum vsum, List<VsumMetaModel> existingVsumMetaModel, Set<Long> toRemoveIds) {
     if (toRemoveIds.isEmpty()) {
       return;
     }
-    List<VsumMetaModel> toDeleteVsumMetaModel =
+    List<VsumMetaModel> toRemoveVsumMetaModel =
         existingVsumMetaModel.stream()
             .filter(
                 vsumMetaModel ->
                     toRemoveIds.contains(vsumMetaModel.getMetaModel().getSource().getId()))
             .toList();
-    vsumMetaModelService.delete(vsum, toDeleteVsumMetaModel);
-    if (vsum.getVsumMetaModels() != null) {
-      toDeleteVsumMetaModel.forEach(vsum.getVsumMetaModels()::remove);
-    }
+    vsumMetaModelService.remove(vsum, toRemoveVsumMetaModel);
   }
 
+  /** Adds meta models: restores removed ones with their copies, and clones the others. */
   private void addVsumMetaModels(
       Vsum vsum, Set<Long> toAddIds, Map<Long, String> desiredMetaModelNames) {
     if (toAddIds.isEmpty()) {
       return;
     }
+    Set<Long> toCreateIds = new HashSet<>(toAddIds);
+    toCreateIds.removeAll(vsumMetaModelService.restore(vsum, toAddIds, desiredMetaModelNames));
+    if (toCreateIds.isEmpty()) {
+      return;
+    }
     if (desiredMetaModelNames.isEmpty()) {
-      vsumMetaModelService.create(vsum, toAddIds);
+      vsumMetaModelService.create(vsum, toCreateIds);
     } else {
-      vsumMetaModelService.create(vsum, toAddIds, desiredMetaModelNames);
+      vsumMetaModelService.create(vsum, toCreateIds, desiredMetaModelNames);
     }
   }
 

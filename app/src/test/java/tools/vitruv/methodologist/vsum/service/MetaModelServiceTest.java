@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -25,6 +26,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import tools.vitruv.methodologist.apihandler.SetupServiceApiHandler;
@@ -440,6 +442,37 @@ class MetaModelServiceTest {
 
     verify(fileStorageService, times(1)).deleteFiles(List.of(ecore, gen));
     verify(metaModelRepository).delete(metaModel);
+  }
+
+  @Test
+  void delete_alsoDeletesCopiesThatVsumsRemoved() {
+    String email = "user@ex.com";
+    Long id = 1L;
+    MetaModel metaModel = new MetaModel();
+    metaModel.setId(id);
+    FileStorage ecore = FileStorage.builder().id(11L).build();
+    FileStorage gen = FileStorage.builder().id(12L).build();
+    metaModel.setEcoreFile(ecore);
+    metaModel.setGenModelFile(gen);
+    MetaModel copy = new MetaModel();
+    FileStorage copyEcore = FileStorage.builder().id(21L).build();
+    FileStorage copyGen = FileStorage.builder().id(22L).build();
+    copy.setEcoreFile(copyEcore);
+    copy.setGenModelFile(copyGen);
+    VsumMetaModel removed = VsumMetaModel.builder().metaModel(copy).build();
+
+    when(metaModelRepository.findByIdAndUser_Email(id, email)).thenReturn(Optional.of(metaModel));
+    when(vsumMetaModelRepository.findAllByMetaModel_Source(metaModel)).thenReturn(List.of());
+    when(vsumMetaModelRepository.findRemovedBySourceId(id)).thenReturn(List.of(removed));
+
+    metaModelService.delete(email, id);
+
+    InOrder inOrder = inOrder(vsumMetaModelRepository, metaModelRepository);
+    inOrder.verify(vsumMetaModelRepository).deleteAll(List.of(removed));
+    inOrder.verify(metaModelRepository).deleteAll(List.of(copy));
+    inOrder.verify(metaModelRepository).delete(metaModel);
+    verify(fileStorageService).deleteFiles(List.of(copyEcore, copyGen));
+    verify(fileStorageService).deleteFiles(List.of(ecore, gen));
   }
 
   @Test

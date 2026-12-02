@@ -33,11 +33,13 @@ import tools.vitruv.methodologist.general.service.FileStorageService;
 import tools.vitruv.methodologist.user.RoleType;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
+import tools.vitruv.methodologist.vsum.controller.dto.request.MetaModelRelationRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.ViewRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPutRequest;
 import tools.vitruv.methodologist.vsum.mapper.LowCodeReactionRequestMapper;
 import tools.vitruv.methodologist.vsum.mapper.VsumHistoryMapperImpl;
 import tools.vitruv.methodologist.vsum.model.MetaModel;
+import tools.vitruv.methodologist.vsum.model.MetaModelRelation;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumMetaModel;
 import tools.vitruv.methodologist.vsum.model.VsumView;
@@ -108,7 +110,11 @@ class VsumSyncServiceJpaTest {
                 entityManager,
                 fileStorageService),
             vsumMetaModelRepository,
-            mock(MetaModelRelationService.class),
+            new MetaModelRelationService(
+                metaModelRelationRepository,
+                fileStorageRepository,
+                vsumMetaModelRepository,
+                entityManager),
             metaModelRelationRepository,
             vsumHistoryService,
             new VsumViewMetaModelService(
@@ -171,6 +177,183 @@ class VsumSyncServiceJpaTest {
         });
   }
 
+  @Test
+  void keepsTheCopyOfARemovedMetaModel_andRestoresIt() {
+    Fixture fixture = transaction.execute(status -> fixture("restore"));
+    Long copyA =
+        transaction.execute(status -> copyOf(fixture, fixture.sourceA()).getMetaModel().getId());
+
+    VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
+    remove.setMetaModelIds(List.of(fixture.sourceB()));
+    sync(fixture, remove);
+
+    transaction.executeWithoutResult(
+        status -> {
+          Vsum vsum = vsumRepository.findById(fixture.vsumId()).orElseThrow();
+          assertThat(vsumMetaModelRepository.findAllByVsum(vsum))
+              .extracting(vsumMetaModel -> vsumMetaModel.getMetaModel().getSource().getId())
+              .containsExactly(fixture.sourceB());
+          assertThat(vsum.getVsumMetaModels())
+              .extracting(vsumMetaModel -> vsumMetaModel.getMetaModel().getSource().getId())
+              .containsExactly(fixture.sourceB());
+          assertThat(vsumMetaModelRepository.findRemovedByVsumId(fixture.vsumId()))
+              .singleElement()
+              .satisfies(
+                  link -> {
+                    assertThat(link.getRemovedAt()).isNotNull();
+                    assertThat(link.getMetaModel().getId()).isEqualTo(copyA);
+                  });
+          assertThat(metaModelRepository.findById(copyA)).isPresent();
+        });
+
+    VsumSyncChangesPutRequest restore = new VsumSyncChangesPutRequest();
+    restore.setMetaModelIds(List.of(fixture.sourceA(), fixture.sourceB()));
+    restore.setMetaModelNames(Map.of(fixture.sourceA(), "A2"));
+    sync(fixture, restore);
+
+    transaction.executeWithoutResult(
+        status -> {
+          VsumMetaModel restored = copyOf(fixture, fixture.sourceA());
+          assertThat(restored.getMetaModel().getId()).isEqualTo(copyA);
+          assertThat(restored.getName()).isEqualTo("A2");
+          assertThat(restored.getRemovedAt()).isNull();
+          assertThat(vsumMetaModelRepository.findRemovedByVsumId(fixture.vsumId())).isEmpty();
+        });
+  }
+
+  @Test
+  void keepsARemovedMetaModelRemoved_whenTheRequestStillLeavesItOut() {
+    Fixture fixture = transaction.execute(status -> fixture("stay-removed"));
+
+    VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
+    remove.setMetaModelIds(List.of(fixture.sourceB()));
+    sync(fixture, remove);
+    sync(fixture, remove);
+
+    transaction.executeWithoutResult(
+        status ->
+            assertThat(vsumMetaModelRepository.findRemovedByVsumId(fixture.vsumId()))
+                .singleElement()
+                .extracting(link -> link.getMetaModel().getSource().getId())
+                .isEqualTo(fixture.sourceA()));
+  }
+
+  @Test
+  void keepsTheRelationOfARemovedMetaModel_andRestoresItWithTheMetaModel() {
+    Fixture fixture = transaction.execute(status -> fixture("relation-restore"));
+    Long relationId = transaction.execute(status -> relation(fixture).getId());
+
+    VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
+    remove.setMetaModelIds(List.of(fixture.sourceB()));
+    remove.setRemovedMetaModelRelationRequests(
+        List.of(new MetaModelRelationRequest(fixture.sourceA(), fixture.sourceB(), null)));
+    sync(fixture, remove);
+
+    transaction.executeWithoutResult(
+        status -> {
+          Vsum vsum = vsumRepository.findById(fixture.vsumId()).orElseThrow();
+          assertThat(metaModelRelationRepository.findAllByVsum(vsum)).isEmpty();
+          assertThat(vsum.getMetaModelRelations()).isEmpty();
+          assertThat(metaModelRelationRepository.findRemovedByVsumId(fixture.vsumId()))
+              .singleElement()
+              .extracting(MetaModelRelation::getId)
+              .isEqualTo(relationId);
+        });
+
+    VsumSyncChangesPutRequest restore = new VsumSyncChangesPutRequest();
+    restore.setMetaModelIds(List.of(fixture.sourceA(), fixture.sourceB()));
+    restore.setMetaModelRelationRequests(
+        List.of(
+            new MetaModelRelationRequest(
+                fixture.sourceA(), fixture.sourceB(), fixture.reactionFileId())));
+    sync(fixture, restore);
+
+    transaction.executeWithoutResult(
+        status -> {
+          MetaModelRelation restored = relation(fixture);
+          assertThat(restored.getId()).isEqualTo(relationId);
+          assertThat(restored.getRemovedAt()).isNull();
+          assertThat(restored.getReactionFileStorage().getId()).isEqualTo(fixture.reactionFileId());
+          assertThat(metaModelRelationRepository.findRemovedByVsumId(fixture.vsumId())).isEmpty();
+        });
+  }
+
+  @Test
+  void deletesTheRelationOfARemovedMetaModel_whenTheRequestDoesNotKeepIt() {
+    Fixture fixture = transaction.execute(status -> fixture("relation-delete"));
+    Long relationId = transaction.execute(status -> relation(fixture).getId());
+
+    VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
+    remove.setMetaModelIds(List.of(fixture.sourceB()));
+    sync(fixture, remove);
+
+    transaction.executeWithoutResult(
+        status -> {
+          assertThat(metaModelRelationRepository.findById(relationId)).isEmpty();
+          assertThat(metaModelRelationRepository.findRemovedByVsumId(fixture.vsumId())).isEmpty();
+        });
+  }
+
+  @Test
+  void deletesARemovedMetaModelPermanently_withItsRemovedRelation() {
+    Fixture fixture = transaction.execute(status -> fixture("permanent"));
+    Long copyA =
+        transaction.execute(status -> copyOf(fixture, fixture.sourceA()).getMetaModel().getId());
+
+    VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
+    remove.setMetaModelIds(List.of(fixture.sourceB()));
+    remove.setRemovedMetaModelRelationRequests(
+        List.of(new MetaModelRelationRequest(fixture.sourceA(), fixture.sourceB(), null)));
+    sync(fixture, remove);
+
+    VsumSyncChangesPutRequest delete = new VsumSyncChangesPutRequest();
+    delete.setMetaModelIds(List.of(fixture.sourceB()));
+    delete.setPermanentlyDeletedMetaModelIds(List.of(fixture.sourceA()));
+    sync(fixture, delete);
+
+    transaction.executeWithoutResult(
+        status -> {
+          assertThat(vsumMetaModelRepository.findRemovedByVsumId(fixture.vsumId())).isEmpty();
+          assertThat(metaModelRelationRepository.findRemovedByVsumId(fixture.vsumId())).isEmpty();
+          assertThat(metaModelRepository.findById(copyA)).isEmpty();
+          assertThat(copyOf(fixture, fixture.sourceB()).getRemovedAt()).isNull();
+          assertThat(metaModelRepository.findById(fixture.sourceA())).isPresent();
+        });
+  }
+
+  @Test
+  void deletesALiveMetaModelPermanently_withItsRelation() {
+    Fixture fixture = transaction.execute(status -> fixture("permanent-live"));
+    Long copyA =
+        transaction.execute(status -> copyOf(fixture, fixture.sourceA()).getMetaModel().getId());
+
+    VsumSyncChangesPutRequest delete = new VsumSyncChangesPutRequest();
+    delete.setMetaModelIds(List.of(fixture.sourceB()));
+    delete.setPermanentlyDeletedMetaModelIds(List.of(fixture.sourceA()));
+    delete.setRemovedMetaModelRelationRequests(
+        List.of(new MetaModelRelationRequest(fixture.sourceA(), fixture.sourceB(), null)));
+    sync(fixture, delete);
+
+    transaction.executeWithoutResult(
+        status -> {
+          Vsum vsum = vsumRepository.findById(fixture.vsumId()).orElseThrow();
+          assertThat(metaModelRelationRepository.findAllByVsum(vsum)).isEmpty();
+          assertThat(metaModelRelationRepository.findRemovedByVsumId(fixture.vsumId())).isEmpty();
+          assertThat(vsumMetaModelRepository.findRemovedByVsumId(fixture.vsumId())).isEmpty();
+          assertThat(metaModelRepository.findById(copyA)).isEmpty();
+        });
+  }
+
+  private MetaModelRelation relation(Fixture fixture) {
+    Vsum vsum = vsumRepository.findById(fixture.vsumId()).orElseThrow();
+    return metaModelRelationRepository.findAllByVsum(vsum).stream().findFirst().orElseThrow();
+  }
+
+  private VsumMetaModel copyOf(Fixture fixture, Long sourceId) {
+    Vsum vsum = vsumRepository.findById(fixture.vsumId()).orElseThrow();
+    return vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, sourceId).orElseThrow();
+  }
+
   private void sync(Fixture fixture, VsumSyncChangesPutRequest request) {
     transaction.executeWithoutResult(
         status -> {
@@ -197,8 +380,8 @@ class VsumSyncServiceJpaTest {
   }
 
   /**
-   * A VSUM with copies of the library meta models A and B, a view "Brake" linked to A, and a view
-   * "Wheel" linked to A.
+   * A VSUM with copies of the library meta models A and B, a view "Brake" linked to A, a view
+   * "Wheel" linked to A, and a relation from A to B with a reaction file of the user.
    */
   private Fixture fixture(String key) {
     User user =
@@ -222,6 +405,14 @@ class VsumSyncServiceJpaTest {
     }
     VsumView brake = view(vsum, user, "Brake", copyA);
     VsumView wheel = view(vsum, user, "Wheel", copyA);
+    FileStorage reaction = file(user, key + ".reactions", FileEnumType.REACTION);
+    entityManager.persist(
+        MetaModelRelation.builder()
+            .vsum(vsum)
+            .source(copyA)
+            .target(copyB)
+            .reactionFileStorage(reaction)
+            .build());
     return new Fixture(
         vsum.getId(),
         user.getId(),
@@ -229,7 +420,8 @@ class VsumSyncServiceJpaTest {
         sourceB.getId(),
         brake.getId(),
         brake.getFileStorage().getId(),
-        wheel.getId());
+        wheel.getId(),
+        reaction.getId());
   }
 
   private MetaModel metaModel(User user, String name, MetaModel source) {
@@ -281,7 +473,8 @@ class VsumSyncServiceJpaTest {
       Long sourceB,
       Long brakeId,
       Long brakeFileId,
-      Long wheelId) {}
+      Long wheelId,
+      Long reactionFileId) {}
 
   /** Minimal application with only the data source, JPA and the repositories the sync uses. */
   @SpringBootConfiguration

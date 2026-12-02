@@ -42,6 +42,7 @@ import tools.vitruv.methodologist.vsum.mapper.VsumUserMapper;
 import tools.vitruv.methodologist.vsum.mapper.VsumViewMapper;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
+import tools.vitruv.methodologist.vsum.model.repository.MetaModelRelationRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
@@ -222,6 +223,7 @@ class VsumMembersJpaTest {
         mock(VsumUserService.class),
         mock(MetaModelRelationMapper.class),
         mock(VsumMetaModelRepository.class),
+        mock(MetaModelRelationRepository.class),
         mock(VsumHistoryService.class),
         mock(VsumViewRepository.class),
         mock(VsumViewMapper.class),

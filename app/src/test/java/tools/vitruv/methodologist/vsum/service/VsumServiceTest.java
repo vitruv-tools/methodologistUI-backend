@@ -67,6 +67,7 @@ import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumMetaModel;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.VsumView;
+import tools.vitruv.methodologist.vsum.model.repository.MetaModelRelationRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
@@ -88,6 +89,7 @@ class VsumServiceTest {
   @Mock private VsumUserService vsumUserService;
   @Mock private MetaModelRelationMapper metaModelRelationMapper;
   @Mock private VsumMetaModelRepository vsumMetaModelRepository;
+  @Mock private MetaModelRelationRepository metaModelRelationRepository;
   @Mock private VsumHistoryService vsumHistoryService;
   @Mock private VsumViewRepository vsumViewRepository;
   @Mock private VsumViewMapper vsumViewMapper;
@@ -164,6 +166,7 @@ class VsumServiceTest {
             vsumUserService,
             metaModelRelationMapper,
             vsumMetaModelRepository,
+            metaModelRelationRepository,
             vsumHistoryService,
             vsumViewRepository,
             vsumViewMapper,
@@ -994,6 +997,54 @@ class VsumServiceTest {
     assertThat(result.getMetaModelsRelation()).isNotNull().isEmpty();
     assertThat(result.getViews()).isNotNull().isEmpty();
     verifyNoInteractions(userRepository, vsumUserRepository);
+  }
+
+  @Test
+  void findVsumWithDetailsForService_listsRemovedMetaModelsAndRelations() {
+    Vsum vsum = new Vsum();
+    vsum.setId(79L);
+    when(vsumRepository.findByIdAndRemovedAtIsNull(79L)).thenReturn(Optional.of(vsum));
+    when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(new VsumMetaModelResponse());
+    MetaModel copy = MetaModel.builder().id(100L).name("library name").build();
+    VsumMetaModel removed =
+        VsumMetaModel.builder().vsum(vsum).metaModel(copy).name("project name").build();
+    when(vsumMetaModelRepository.findRemovedByVsumId(79L)).thenReturn(List.of(removed));
+    MetaModelResponse copyResponse = new MetaModelResponse();
+    when(metaModelMapper.toMetaModelResponse(copy)).thenReturn(copyResponse);
+    MetaModelRelation removedRelation = MetaModelRelation.builder().id(5L).build();
+    when(metaModelRelationRepository.findRemovedByVsumId(79L)).thenReturn(List.of(removedRelation));
+    MetaModelRelationResponse relationResponse = new MetaModelRelationResponse();
+    when(metaModelRelationMapper.toMetaModelRelationResponse(
+            removedRelation, lowCodeReactionRequestMapper))
+        .thenReturn(relationResponse);
+
+    VsumMetaModelResponse result = service.findVsumWithDetailsForService(79L);
+
+    assertThat(result.getRemovedMetaModels()).containsExactly(copyResponse);
+    assertThat(copyResponse.getName()).isEqualTo("project name");
+    assertThat(result.getRemovedMetaModelsRelation()).containsExactly(relationResponse);
+  }
+
+  @Test
+  void findVsumWithDetails_doesNotListRemovedMetaModels() {
+    User user = new User();
+    user.setId(7L);
+    user.setEmail("u@ex.com");
+    Vsum vsum = new Vsum();
+    vsum.setId(79L);
+    VsumUser member = vsumUser(vsum, user);
+    member.setRole(VsumRole.MEMBER);
+    vsum.setVsumUsers(java.util.Set.of(member));
+    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("u@ex.com"))
+        .thenReturn(Optional.of(user));
+    when(vsumRepository.findByIdAndRemovedAtIsNull(79L)).thenReturn(Optional.of(vsum));
+    when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(new VsumMetaModelResponse());
+
+    VsumMetaModelResponse result = service.findVsumWithDetails("u@ex.com", 79L);
+
+    assertThat(result.getRemovedMetaModels()).isNull();
+    assertThat(result.getRemovedMetaModelsRelation()).isNull();
+    verifyNoInteractions(metaModelRelationRepository);
   }
 
   @Test

@@ -36,6 +36,20 @@ public class VsumSyncChangesPutRequest {
   @Valid private List<MetaModelRelationRequest> metaModelRelationRequests;
 
   /**
+   * Relations to keep as removed instead of deleting them, e.g. those removed together with a meta
+   * model, so that restoring it brings them back. Only source and target are read. A removed
+   * relation that is neither here nor in {@link #metaModelRelationRequests} is deleted. Optional.
+   */
+  @Valid private List<MetaModelRelationRequest> removedMetaModelRelationRequests;
+
+  /**
+   * Library IDs of meta models to delete for good: their copies, files and relations are deleted
+   * instead of being kept as removed. IDs that are also in {@link #metaModelIds} are ignored.
+   * Optional.
+   */
+  private List<Long> permanentlyDeletedMetaModelIds;
+
+  /**
    * The views of the VSUM. {@code null} keeps the views, which only lose their links to removed
    * meta models; an empty list deletes them all.
    */

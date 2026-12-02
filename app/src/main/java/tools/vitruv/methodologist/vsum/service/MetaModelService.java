@@ -7,6 +7,7 @@ import static tools.vitruv.methodologist.messages.Error.USER_EMAIL_NOT_FOUND_ERR
 import static tools.vitruv.methodologist.messages.Message.META_MODEL_CREATED_SUCCESSFULLY;
 
 import jakarta.validation.Valid;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
@@ -363,7 +364,8 @@ public class MetaModelService {
    * <p>If the metamodel is currently referenced by any VSUMs, deletion is prevented and a {@link
    * tools.vitruv.methodologist.exception.MetaModelUsedInVsumException} is thrown listing the
    * referencing VSUM names. VSUMs that are in the trash are marked with "(in trash)" and can be
-   * deleted permanently to unblock the deletion.
+   * deleted permanently to unblock the deletion. Copies that VSUMs removed don't block it; they are
+   * deleted with it, since they can't be restored without the library metamodel.
    *
    * @param callerEmail the email address of the user who owns the metamodel
    * @param id the unique identifier of the metamodel to delete
@@ -387,8 +389,28 @@ public class MetaModelService {
               .collect(Collectors.joining(", ")));
     }
 
+    deleteRemovedCopies(metaModel);
     metaModelRepository.delete(metaModel);
     fileStorageService.deleteFiles(List.of(metaModel.getEcoreFile(), metaModel.getGenModelFile()));
+  }
+
+  /** Deletes the copies of a library metamodel that VSUMs removed, with their links and files. */
+  private void deleteRemovedCopies(MetaModel libraryMetaModel) {
+    List<VsumMetaModel> removed =
+        vsumMetaModelRepository.findRemovedBySourceId(libraryMetaModel.getId());
+    if (removed.isEmpty()) {
+      return;
+    }
+    List<MetaModel> copies = removed.stream().map(VsumMetaModel::getMetaModel).toList();
+    vsumMetaModelRepository.deleteAll(removed);
+    metaModelRepository.deleteAll(copies);
+    List<FileStorage> files = new ArrayList<>();
+    copies.forEach(
+        copy -> {
+          files.add(copy.getEcoreFile());
+          files.add(copy.getGenModelFile());
+        });
+    fileStorageService.deleteFiles(files);
   }
 
   private static String describeBlockingVsum(Vsum vsum) {

@@ -1,6 +1,7 @@
 package tools.vitruv.methodologist.vsum.service;
 
 import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
@@ -143,16 +144,79 @@ public class VsumMetaModelService {
   }
 
   /**
+   * Removes meta models from a VSUM without deleting them: the links are marked as removed and keep
+   * the VSUM's copies, so {@link #restore(Vsum, Set, Map)} can bring them back with their changes.
+   *
+   * @param vsum the parent VSUM
+   * @param vsumMetaModels the links to remove
+   */
+  @Transactional
+  public void remove(Vsum vsum, List<VsumMetaModel> vsumMetaModels) {
+    // Detach first: the links' hash codes change with removedAt.
+    if (vsum.getVsumMetaModels() != null) {
+      vsumMetaModels.forEach(vsum.getVsumMetaModels()::remove);
+    }
+    Instant now = Instant.now();
+    vsumMetaModels.forEach(vsumMetaModel -> vsumMetaModel.setRemovedAt(now));
+    vsumMetaModelRepository.saveAll(vsumMetaModels);
+  }
+
+  /**
+   * Restores removed meta models of a VSUM: their links are no longer marked as removed and keep
+   * the copies they had, with their changes. A project-specific name, if given, replaces the stored
+   * one.
+   *
+   * <p>Flushes before returning, like {@link #create(Vsum, Set, Map)}, so later queries of the same
+   * transaction see the restored links.
+   *
+   * @param vsum the parent VSUM
+   * @param metaModelIds IDs of library meta models to restore; IDs without a removed link are
+   *     ignored
+   * @param metaModelNames project-specific names keyed by library meta-model ID
+   * @return the IDs of the library meta models that were restored
+   */
+  @Transactional
+  public Set<Long> restore(Vsum vsum, Set<Long> metaModelIds, Map<Long, String> metaModelNames) {
+    Map<Long, String> names = metaModelNames == null ? Map.of() : metaModelNames;
+    Set<Long> restored = new LinkedHashSet<>();
+    List<VsumMetaModel> links = new ArrayList<>();
+    for (VsumMetaModel removed : vsumMetaModelRepository.findRemovedByVsumId(vsum.getId())) {
+      Long sourceId = removed.getMetaModel().getSource().getId();
+      if (!metaModelIds.contains(sourceId) || !restored.add(sourceId)) {
+        continue;
+      }
+      removed.setRemovedAt(null);
+      String name = names.get(sourceId);
+      if (name != null && !name.isBlank()) {
+        removed.setName(name);
+      }
+      links.add(removed);
+    }
+    if (links.isEmpty()) {
+      return restored;
+    }
+    vsumMetaModelRepository.saveAll(links);
+    if (vsum.getVsumMetaModels() != null) {
+      vsum.getVsumMetaModels().addAll(links);
+    }
+    entityManager.flush();
+    return restored;
+  }
+
+  /**
    * Deletes all {@link VsumMetaModel} associations and their cloned {@link MetaModel} instances
-   * linked to the specified {@link Vsum}.
+   * linked to the specified {@link Vsum}, removed ones included.
    *
    * @param vsum the VSUM whose metamodel associations and cloned metamodels should be deleted
    */
   @Transactional
   public void delete(Vsum vsum) {
-    List<MetaModel> metaModels =
-        vsum.getVsumMetaModels().stream().map(VsumMetaModel::getMetaModel).toList();
+    List<VsumMetaModel> removed = vsumMetaModelRepository.findRemovedByVsumId(vsum.getId());
+    List<MetaModel> metaModels = new ArrayList<>();
+    vsum.getVsumMetaModels().stream().map(VsumMetaModel::getMetaModel).forEach(metaModels::add);
+    removed.stream().map(VsumMetaModel::getMetaModel).forEach(metaModels::add);
     vsumMetaModelRepository.deleteVsumMetaModelByVsum(vsum);
+    vsumMetaModelRepository.deleteAll(removed);
     deleteCloned(metaModels);
   }
 

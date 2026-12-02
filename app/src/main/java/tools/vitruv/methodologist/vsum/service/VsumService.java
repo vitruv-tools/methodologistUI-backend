@@ -53,6 +53,7 @@ import tools.vitruv.methodologist.vsum.model.MetaModelRelation;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumMetaModel;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
+import tools.vitruv.methodologist.vsum.model.repository.MetaModelRelationRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
@@ -96,6 +97,7 @@ public class VsumService {
   VsumUserService vsumUserService;
   MetaModelRelationMapper metaModelRelationMapper;
   VsumMetaModelRepository vsumMetaModelRepository;
+  MetaModelRelationRepository metaModelRelationRepository;
   VsumHistoryService vsumHistoryService;
   private final VsumViewRepository vsumViewRepository;
   private final VsumViewMapper vsumViewMapper;
@@ -394,7 +396,8 @@ public class VsumService {
   /**
    * Returns the details of any VSUM, without a membership check. Used by the collaboration server's
    * service account. The response is the same as for {@link #findVsumWithDetails(String, Long)},
-   * except that it has no role and no user ID, because the service account is not a member.
+   * except that it has no role and no user ID, because the service account is not a member, and
+   * that it also lists the removed meta models and relations, so they can be shown and restored.
    *
    * @param id the VSUM id to fetch
    * @return a response DTO with VSUM data, meta-models, and views
@@ -402,7 +405,20 @@ public class VsumService {
    */
   @Transactional(readOnly = true)
   public VsumMetaModelResponse findVsumWithDetailsForService(Long id) {
-    return toDetailsResponse(findActiveVsum(id));
+    Vsum vsum = findActiveVsum(id);
+    VsumMetaModelResponse response = toDetailsResponse(vsum);
+    response.setRemovedMetaModels(
+        vsumMetaModelRepository.findRemovedByVsumId(id).stream()
+            .map(this::toProjectMetaModelResponse)
+            .toList());
+    response.setRemovedMetaModelsRelation(
+        metaModelRelationRepository.findRemovedByVsumId(id).stream()
+            .map(
+                relation ->
+                    metaModelRelationMapper.toMetaModelRelationResponse(
+                        relation, lowCodeReactionRequestMapper))
+            .toList());
+    return response;
   }
 
   /**
