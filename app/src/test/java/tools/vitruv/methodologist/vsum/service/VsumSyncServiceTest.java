@@ -253,10 +253,11 @@ class VsumSyncServiceTest {
 
     Vsum result = service.applySyncChanges(vsum, owner, put, true);
 
-    verify(vsumMetaModelService).delete(vsum, List.of(v20));
+    // VsumMetaModelService.remove detaches the link from the VSUM (see VsumMetaModelServiceTest).
+    verify(vsumMetaModelService).remove(vsum, List.of(v20));
+    verify(vsumMetaModelService, never()).delete(any(), anyList());
     verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-    assertThat(result.getVsumMetaModels()).containsExactlyInAnyOrder(v10, v30);
+    verify(vsumRepository).save(result);
   }
 
   @Test
@@ -319,7 +320,7 @@ class VsumSyncServiceTest {
 
     service.applySyncChanges(vsum, owner, put, true);
 
-    verify(vsumMetaModelService).delete(vsum, List.of(v42));
+    verify(vsumMetaModelService).remove(vsum, List.of(v42));
     verify(vsumMetaModelService).create(vsum, Set.of(43L));
     verify(metaModelRelationService).delete(List.of(r30And40));
     verify(metaModelRelationService)
@@ -409,7 +410,7 @@ class VsumSyncServiceTest {
 
     service.applySyncChanges(vsum, owner, put, true);
 
-    verify(vsumMetaModelService, never()).delete(any(), any());
+    verify(vsumMetaModelService, never()).remove(any(), any());
     verify(vsumMetaModelService, never()).create(any(), any());
     verify(metaModelRelationService, never()).delete(any());
     verify(metaModelRelationService, never()).create(any(), any(), any(), any());
@@ -530,7 +531,7 @@ class VsumSyncServiceTest {
     service.applySyncChanges(vsum, owner, put, true);
 
     verify(vsumMetaModelService)
-        .delete(eq(vsum), argThat(list -> list.size() == 2 && list.containsAll(List.of(v10, v20))));
+        .remove(eq(vsum), argThat(list -> list.size() == 2 && list.containsAll(List.of(v10, v20))));
     verify(metaModelRelationService).delete(List.of(r));
     verify(vsumHistoryService).create(vsum, owner);
     verify(vsumRepository).save(vsum);
@@ -1028,7 +1029,7 @@ class VsumSyncServiceTest {
     order.verify(vsumViewMetaModelService).delete(List.of(brakeToOne));
     order
         .verify(vsumMetaModelService)
-        .delete(eq(vsum), argThat(list -> list.size() == 1 && sourceIdOf(list.get(0)) == 1L));
+        .remove(eq(vsum), argThat(list -> list.size() == 1 && sourceIdOf(list.get(0)) == 1L));
     verify(vsumViewMetaModelService, never()).create(any(), any());
   }
 
@@ -1198,7 +1199,7 @@ class VsumSyncServiceTest {
     // the link goes before the meta model it references
     InOrder order = inOrder(vsumViewMetaModelService, vsumMetaModelService);
     order.verify(vsumViewMetaModelService).delete(List.of(two));
-    order.verify(vsumMetaModelService).delete(eq(vsum), anyList());
+    order.verify(vsumMetaModelService).remove(eq(vsum), anyList());
     verify(vsumViewService).update(brake, 50L, "Brake", "brake components");
     verify(vsumViewService, never()).delete(any(), any());
   }
@@ -1225,7 +1226,7 @@ class VsumSyncServiceTest {
 
     service.applySyncChanges(vsum, OWNER, new VsumSyncChangesPutRequest(), true);
 
-    verify(vsumMetaModelService, never()).delete(any(), anyList());
+    verify(vsumMetaModelService, never()).remove(any(), anyList());
     verify(vsumMetaModelService, never()).create(any(), any());
     verify(vsumViewService, never()).update(any(), any(), any(), any());
     verify(vsumViewService, never()).delete(any(), any());

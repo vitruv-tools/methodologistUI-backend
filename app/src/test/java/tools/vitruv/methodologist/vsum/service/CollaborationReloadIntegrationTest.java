@@ -69,6 +69,7 @@ import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumHistory;
 import tools.vitruv.methodologist.vsum.model.VsumMetaModel;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
+import tools.vitruv.methodologist.vsum.model.repository.MetaModelRelationRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumHistoryRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
@@ -174,6 +175,7 @@ class CollaborationReloadIntegrationTest {
   @MockitoBean private VsumUserMapper vsumUserMapper;
   @MockitoBean private MetaModelRelationMapper metaModelRelationMapper;
   @MockitoBean private VsumMetaModelRepository vsumMetaModelRepository;
+  @MockitoBean private MetaModelRelationRepository metaModelRelationRepository;
   @MockitoBean private VsumViewRepository vsumViewRepository;
   @MockitoBean private VsumViewMapper vsumViewMapper;
   @MockitoBean private LowCodeReactionRequestMapper lowCodeReactionRequestMapper;

@@ -11,6 +11,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -48,6 +50,8 @@ class MetaModelRelationServiceTest {
   @Mock FileStorageRepository fileStorageRepository;
 
   @Mock VsumMetaModelRepository vsumMetaModelRepository;
+
+  @Mock EntityManager entityManager;
 
   @InjectMocks MetaModelRelationService service;
 
@@ -90,6 +94,52 @@ class MetaModelRelationServiceTest {
     assertThat(sourceMM).isEqualTo(rel.getSource());
     assertThat(targetMM).isEqualTo(rel.getTarget());
     assertThat(file).isEqualTo(rel.getReactionFileStorage());
+  }
+
+  @Test
+  void remove_marksRelationsRemoved_andDetachesThemFromTheVsum() {
+    MetaModelRelation relation = MetaModelRelation.builder().id(5L).vsum(vsum).build();
+    vsum.setMetaModelRelations(new HashSet<>(Set.of(relation)));
+
+    service.remove(vsum, List.of(relation));
+
+    assertThat(relation.getRemovedAt()).isNotNull();
+    assertThat(vsum.getMetaModelRelations()).isEmpty();
+    verify(metaModelRelationRepository).saveAll(List.of(relation));
+  }
+
+  @Test
+  void restore_clearsRemovedAt_attachesToTheVsum_andFlushes() {
+    MetaModelRelation relation =
+        MetaModelRelation.builder().id(5L).vsum(vsum).removedAt(Instant.EPOCH).build();
+    vsum.setMetaModelRelations(new HashSet<>());
+
+    service.restore(vsum, List.of(relation));
+
+    assertThat(relation.getRemovedAt()).isNull();
+    assertThat(vsum.getMetaModelRelations()).containsExactly(relation);
+    verify(metaModelRelationRepository).saveAll(List.of(relation));
+    verify(entityManager).flush();
+  }
+
+  @Test
+  void removeAndRestore_doNothing_withoutRelations() {
+    service.remove(vsum, List.of());
+    service.restore(vsum, List.of());
+
+    verifyNoInteractions(metaModelRelationRepository, entityManager);
+  }
+
+  @Test
+  void deleteByVsum_alsoDeletesRemovedRelations() {
+    MetaModelRelation removed =
+        MetaModelRelation.builder().id(5L).vsum(vsum).removedAt(Instant.EPOCH).build();
+    when(metaModelRelationRepository.findRemovedByVsumId(1L)).thenReturn(List.of(removed));
+
+    service.deleteByVsum(vsum);
+
+    verify(metaModelRelationRepository).deleteMetaModelRelationByVsum(vsum);
+    verify(metaModelRelationRepository).deleteAll(List.of(removed));
   }
 
   @Test

@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import tools.vitruv.methodologist.vsum.model.MetaModel;
 import tools.vitruv.methodologist.vsum.model.Vsum;
@@ -107,4 +109,32 @@ public interface VsumMetaModelRepository extends CrudRepository<VsumMetaModel, L
   @SuppressWarnings("checkstyle:MethodName")
   @EntityGraph(attributePaths = {"metaModel", "metaModel.ecoreFile"})
   List<VsumMetaModel> findAllWithEcoreFileByVsum_Id(Long vsumId);
+
+  /**
+   * Finds the links of a VSUM whose meta model was removed. They are hidden from all other queries
+   * (see {@link VsumMetaModel}), so this query is native.
+   *
+   * @param vsumId the ID of the VSUM
+   * @return the removed links of the VSUM
+   */
+  @Query(
+      value = "SELECT * FROM vsum_meta_model WHERE vsum_id = :vsumId AND removed_at IS NOT NULL",
+      nativeQuery = true)
+  List<VsumMetaModel> findRemovedByVsumId(@Param("vsumId") Long vsumId);
+
+  /**
+   * Finds the removed links, in any VSUM, whose copy was cloned from the given library meta model.
+   *
+   * @param sourceId the ID of the library meta model
+   * @return the removed links to copies of that meta model
+   */
+  @Query(
+      value =
+          """
+          SELECT vmm.* FROM vsum_meta_model vmm
+          JOIN meta_model copy ON copy.id = vmm.meta_model_id
+          WHERE copy.source_id = :sourceId AND vmm.removed_at IS NOT NULL
+          """,
+      nativeQuery = true)
+  List<VsumMetaModel> findRemovedBySourceId(@Param("sourceId") Long sourceId);
 }
