@@ -153,13 +153,13 @@ public class VsumSyncService {
 
     Optional<JsonNode> layoutToStore = validatedLayout(vsumSyncChangesPutRequest);
 
-    List<MetaModelRelationRequest> desiredMetaModelRelation =
+    final List<MetaModelRelationRequest> desiredMetaModelRelation =
         normalizeMetaModelRelationRequests(
             vsumSyncChangesPutRequest.getMetaModelRelationRequests());
 
     List<Long> metaModelIds = vsumSyncChangesPutRequest.getMetaModelIds();
     List<VsumMetaModel> existingVsumMetaModel = vsumMetaModelRepository.findAllByVsum(vsum);
-    Map<Long, String> desiredMetaModelNames =
+    final Map<Long, String> desiredMetaModelNames =
         normalizeMetaModelNames(vsumSyncChangesPutRequest.getMetaModelNames());
 
     Set<Long> existingVsumMetaModelIds =
@@ -176,7 +176,7 @@ public class VsumSyncService {
     Set<Long> permanentlyDeletedIds =
         normalizeIds(vsumSyncChangesPutRequest.getPermanentlyDeletedMetaModelIds());
     permanentlyDeletedIds.removeAll(desiredMetaModelIds);
-    List<VsumMetaModel> permanentlyDeletedVsumMetaModels =
+    final List<VsumMetaModel> permanentlyDeletedVsumMetaModels =
         permanentlyDeletedVsumMetaModels(vsum, existingVsumMetaModel, permanentlyDeletedIds);
 
     Set<Long> toRemoveVsumMetaModelIds = new HashSet<>(existingVsumMetaModelIds);

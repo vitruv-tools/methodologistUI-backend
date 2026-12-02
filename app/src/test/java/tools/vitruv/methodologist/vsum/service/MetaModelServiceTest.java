@@ -446,7 +446,7 @@ class MetaModelServiceTest {
 
   @Test
   void delete_alsoDeletesCopiesThatVsumsRemoved() {
-    String email = "user@ex.com";
+    final String email = "user@ex.com";
     Long id = 1L;
     MetaModel metaModel = new MetaModel();
     metaModel.setId(id);

@@ -180,7 +180,7 @@ class VsumSyncServiceJpaTest {
   @Test
   void keepsTheCopyOfARemovedMetaModel_andRestoresIt() {
     Fixture fixture = transaction.execute(status -> fixture("restore"));
-    Long copyA =
+    final Long copyA =
         transaction.execute(status -> copyOf(fixture, fixture.sourceA()).getMetaModel().getId());
 
     VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
@@ -241,7 +241,7 @@ class VsumSyncServiceJpaTest {
   @Test
   void keepsTheRelationOfARemovedMetaModel_andRestoresItWithTheMetaModel() {
     Fixture fixture = transaction.execute(status -> fixture("relation-restore"));
-    Long relationId = transaction.execute(status -> relation(fixture).getId());
+    final Long relationId = transaction.execute(status -> relation(fixture).getId());
 
     VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
     remove.setMetaModelIds(List.of(fixture.sourceB()));
@@ -281,7 +281,7 @@ class VsumSyncServiceJpaTest {
   @Test
   void deletesTheRelationOfARemovedMetaModel_whenTheRequestDoesNotKeepIt() {
     Fixture fixture = transaction.execute(status -> fixture("relation-delete"));
-    Long relationId = transaction.execute(status -> relation(fixture).getId());
+    final Long relationId = transaction.execute(status -> relation(fixture).getId());
 
     VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
     remove.setMetaModelIds(List.of(fixture.sourceB()));
@@ -297,7 +297,7 @@ class VsumSyncServiceJpaTest {
   @Test
   void deletesARemovedMetaModelPermanently_withItsRemovedRelation() {
     Fixture fixture = transaction.execute(status -> fixture("permanent"));
-    Long copyA =
+    final Long copyA =
         transaction.execute(status -> copyOf(fixture, fixture.sourceA()).getMetaModel().getId());
 
     VsumSyncChangesPutRequest remove = new VsumSyncChangesPutRequest();
@@ -324,7 +324,7 @@ class VsumSyncServiceJpaTest {
   @Test
   void deletesALiveMetaModelPermanently_withItsRelation() {
     Fixture fixture = transaction.execute(status -> fixture("permanent-live"));
-    Long copyA =
+    final Long copyA =
         transaction.execute(status -> copyOf(fixture, fixture.sourceA()).getMetaModel().getId());
 
     VsumSyncChangesPutRequest delete = new VsumSyncChangesPutRequest();
