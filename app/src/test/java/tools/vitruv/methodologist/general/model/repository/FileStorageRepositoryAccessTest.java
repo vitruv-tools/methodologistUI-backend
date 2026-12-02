@@ -31,8 +31,9 @@ import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.VsumVersion;
 
 /**
- * Runs the JPQL of {@link FileStorageRepository#isReadableBy(Long, String)} and {@link
- * FileStorageRepository#findAttachableReactionFiles(Set, String, Vsum)} against an in-memory H2
+ * Runs the JPQL of {@link FileStorageRepository#isReadableBy(Long, String)}, {@link
+ * FileStorageRepository#findAttachableReactionFiles(Set, String, Vsum)} and {@link
+ * FileStorageRepository#findReactionFilesAttachableByEditors(Set, Vsum)} against an in-memory H2
  * database, since a mocked repository cannot show that the access rule itself is right. The
  * persistence unit is built by hand, without a Spring Boot context.
  */
@@ -239,12 +240,88 @@ class FileStorageRepositoryAccessTest {
     assertThat(attachable(ecore, "uploader@example.com")).isEmpty();
   }
 
+  @Test
+  void memberReactionFileIsAttachableForEditors() {
+    FileStorage reaction = persist(file(member, FileEnumType.REACTION));
+
+    assertThat(attachableForEditors(reaction)).containsExactly(reaction);
+  }
+
+  @Test
+  void ownerReactionFileIsAttachableForEditors() {
+    User owner = persist(user("owner@example.com"));
+    persist(VsumUser.builder().vsum(vsum).user(owner).role(VsumRole.OWNER).build());
+    FileStorage reaction = persist(file(owner, FileEnumType.REACTION));
+
+    assertThat(attachableForEditors(reaction)).containsExactly(reaction);
+  }
+
+  @Test
+  void viewerReactionFileIsNotAttachableForEditors() {
+    User viewer = persist(user("viewer@example.com"));
+    persist(VsumUser.builder().vsum(vsum).user(viewer).role(VsumRole.VIEWER).build());
+    FileStorage reaction = persist(file(viewer, FileEnumType.REACTION));
+
+    assertThat(attachableForEditors(reaction)).isEmpty();
+  }
+
+  @Test
+  void strangerReactionFileIsNotAttachableForEditors() {
+    FileStorage reaction = persist(file(stranger, FileEnumType.REACTION));
+
+    assertThat(attachableForEditors(reaction)).isEmpty();
+  }
+
+  @Test
+  void reactionFileOfAMemberOfAnotherVsumIsNotAttachableForEditors() {
+    Vsum other = new Vsum();
+    other.setName("other");
+    other.setUser(stranger);
+    persist(other);
+    persist(VsumUser.builder().vsum(other).user(stranger).role(VsumRole.MEMBER).build());
+    FileStorage reaction = persist(file(stranger, FileEnumType.REACTION));
+
+    assertThat(attachableForEditors(reaction)).isEmpty();
+  }
+
+  @Test
+  void removedMemberReactionFileIsNotAttachableForEditors() {
+    FileStorage reaction = persist(file(member, FileEnumType.REACTION));
+    member.setRemovedAt(Instant.now());
+    em.flush();
+
+    assertThat(attachableForEditors(reaction)).isEmpty();
+  }
+
+  @Test
+  void reactionFileAlreadyUsedInTheVsumStaysAttachableForEditors() {
+    FileStorage reaction = persist(file(stranger, FileEnumType.REACTION));
+    persistRelation(vsum, reaction);
+
+    assertThat(attachableForEditors(reaction)).containsExactly(reaction);
+  }
+
+  @Test
+  void memberFileOfAnotherTypeIsNotAttachableForEditors() {
+    FileStorage memberEcore = persist(file(member, FileEnumType.ECORE));
+
+    assertThat(attachableForEditors(memberEcore)).isEmpty();
+  }
+
   private List<FileStorage> attachable(FileStorage file, String email) {
     return em.createQuery(
             query("findAttachableReactionFiles", Set.class, String.class, Vsum.class),
             FileStorage.class)
         .setParameter("fileIds", Set.of(file.getId()))
         .setParameter("callerEmail", email)
+        .setParameter("vsum", vsum)
+        .getResultList();
+  }
+
+  private List<FileStorage> attachableForEditors(FileStorage file) {
+    return em.createQuery(
+            query("findReactionFilesAttachableByEditors", Set.class, Vsum.class), FileStorage.class)
+        .setParameter("fileIds", Set.of(file.getId()))
         .setParameter("vsum", vsum)
         .getResultList();
   }

@@ -88,7 +88,9 @@ public class VsumSyncService {
    *
    * <p>Change persistence and creation/deletion work is delegated to domain services. If {@code
    * createHistory} is {@code true} and any change is detected, a history entry for the provided
-   * {@code user} is created. The updated {@link Vsum} is saved before being returned.
+   * {@code user} is created. The updated {@link Vsum} is saved before being returned. Relations may
+   * only use reaction files {@code user} uploaded or the VSUM already uses ({@link
+   * ReactionFileAccess#UPLOADED_BY_CALLER}).
    *
    * <p>Runtime exceptions from delegated services (for example {@link
    * tools.vitruv.methodologist.exception.NotFoundException} or {@link
@@ -111,7 +113,8 @@ public class VsumSyncService {
         vsum,
         user,
         vsumSyncChangesPutRequest,
-        createHistory ? () -> vsumHistoryService.create(vsum, user) : () -> {});
+        createHistory ? () -> vsumHistoryService.create(vsum, user) : () -> {},
+        ReactionFileAccess.UPLOADED_BY_CALLER);
   }
 
   /**
@@ -124,6 +127,7 @@ public class VsumSyncService {
    * @param user the acting {@link User}
    * @param vsumSyncChangesPutRequest DTO describing the desired state
    * @param beforeChange runs before the first modification, e.g. to snapshot the VSUM
+   * @param reactionFileAccess whose reaction files the requested relations may use
    * @return the persisted, updated {@link Vsum}
    */
   @Transactional
@@ -131,19 +135,21 @@ public class VsumSyncService {
       Vsum vsum,
       User user,
       VsumSyncChangesPutRequest vsumSyncChangesPutRequest,
-      Runnable beforeChange) {
-    return syncChanges(vsum, user, vsumSyncChangesPutRequest, beforeChange);
+      Runnable beforeChange,
+      ReactionFileAccess reactionFileAccess) {
+    return syncChanges(vsum, user, vsumSyncChangesPutRequest, beforeChange, reactionFileAccess);
   }
 
   /**
-   * Does the work of both {@code applySyncChanges} methods, in the transaction of the one that was
-   * called. Calling one of them from the other would bypass the transactional proxy.
+   * The synchronization of both {@code applySyncChanges} methods, called directly so that it runs
+   * in their transaction.
    */
   private Vsum syncChanges(
       Vsum vsum,
       User user,
       VsumSyncChangesPutRequest vsumSyncChangesPutRequest,
-      Runnable beforeChange) {
+      Runnable beforeChange,
+      ReactionFileAccess reactionFileAccess) {
 
     Optional<JsonNode> layoutToStore = validatedLayout(vsumSyncChangesPutRequest);
 
@@ -251,11 +257,13 @@ public class VsumSyncService {
     Map<MetaModelRelationRequest, MetaModelRelation> requestToRelation =
         new HashMap<>(toUpdateMetaModelRelation);
     requestToRelation.putAll(
-        addMetaModelRelations(vsum, user, desiredMetaModelRelation, toAddMetaModelRelation));
-    requestToRelation.putAll(updateMetaModelRelations(vsum, user, toUpdateMetaModelRelation));
+        addMetaModelRelations(
+            vsum, user, desiredMetaModelRelation, toAddMetaModelRelation, reactionFileAccess));
+    requestToRelation.putAll(
+        updateMetaModelRelations(vsum, user, toUpdateMetaModelRelation, reactionFileAccess));
 
     fineGranularMetaModelRelationService.update(
-        user.getEmail(), requestToRelation, vsumHistorySaveSupplier);
+        user.getEmail(), requestToRelation, vsumHistorySaveSupplier, reactionFileAccess);
 
     layoutToStore.ifPresent(vsum::setLayout);
 
@@ -336,7 +344,8 @@ public class VsumSyncService {
       Vsum vsum,
       User user,
       List<MetaModelRelationRequest> desiredMetaModelRelation,
-      Set<String> toAddPairs) {
+      Set<String> toAddPairs,
+      ReactionFileAccess reactionFileAccess) {
     if (toAddPairs.isEmpty()) {
       return Map.of();
     }
@@ -346,18 +355,21 @@ public class VsumSyncService {
                 request -> toAddPairs.contains(request.getSourceId() + ":" + request.getTargetId()))
             .toList();
     Map<MetaModelRelationRequest, MetaModelRelation> created =
-        metaModelRelationService.create(user.getEmail(), vsum, creations);
+        metaModelRelationService.create(user.getEmail(), vsum, creations, reactionFileAccess);
     return created == null ? Map.of() : created;
   }
 
   /** Updates changed relations; returns them by request, or an empty map if none were updated. */
   private Map<MetaModelRelationRequest, MetaModelRelation> updateMetaModelRelations(
-      Vsum vsum, User user, Map<MetaModelRelationRequest, MetaModelRelation> toUpdate) {
+      Vsum vsum,
+      User user,
+      Map<MetaModelRelationRequest, MetaModelRelation> toUpdate,
+      ReactionFileAccess reactionFileAccess) {
     if (toUpdate.isEmpty()) {
       return Map.of();
     }
     Map<MetaModelRelationRequest, MetaModelRelation> updated =
-        metaModelRelationService.update(user.getEmail(), vsum, toUpdate);
+        metaModelRelationService.update(user.getEmail(), vsum, toUpdate, reactionFileAccess);
     return updated == null ? Map.of() : updated;
   }
 
