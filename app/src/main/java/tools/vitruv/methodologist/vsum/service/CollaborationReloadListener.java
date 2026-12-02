@@ -103,7 +103,7 @@ public class CollaborationReloadListener {
    * @param id the id of the VSUM or user the notification is about
    * @param send sends the notification
    */
-  private void schedule(String notification, String subject, long id, LongConsumer send) {
+  private void schedule(String notification, String subject, Long id, LongConsumer send) {
     if (!collaborationServiceApiHandler.isEnabled()) {
       return;
     }
