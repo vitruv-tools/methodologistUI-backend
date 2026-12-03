@@ -67,6 +67,7 @@ class VsumBuildServiceTest {
   private static final String EMAIL = "x@y.com";
   private static final Long VSUM_ID = 7L;
   private static final byte[] JAR = "FAKEJAR".getBytes(StandardCharsets.UTF_8);
+  private static final List<String> RULE_SETS = List.of("Prices", "Stock");
   private static final BuildProblem PROBLEM =
       new BuildProblem(
           "REACTIONS", "x.reactions", 3L, 51, 30, "unknown class", null, "Did you mean?", null);
@@ -339,6 +340,53 @@ class VsumBuildServiceTest {
   }
 
   @Test
+  void requestBuild_recordsTheConstraintRuleSetsOfTheBuiltInputs() {
+    when(inputCollector.collectConstraintRuleSetNames(vsum)).thenReturn(RULE_SETS);
+
+    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+
+    VsumBuild build = builds.get(request.build().getId());
+    assertThat(build.getConstraintRuleSets()).isEqualTo(RULE_SETS);
+    assertThat(service.findBuild(EMAIL, VSUM_ID, build.getId()).getConstraintRuleSets())
+        .isEqualTo(RULE_SETS);
+  }
+
+  @Test
+  void requestBuild_recordsTheRuleSets_ofAReusedBuildThatHasNone() {
+    VsumBuild existing = succeeded(inputs.fingerprint(), Instant.now());
+    when(inputCollector.collectConstraintRuleSetNames(vsum)).thenReturn(RULE_SETS);
+
+    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+
+    assertThat(request.started()).isFalse();
+    assertThat(request.build().getConstraintRuleSets()).isEqualTo(RULE_SETS);
+    assertThat(existing.getConstraintRuleSets()).isEqualTo(RULE_SETS);
+  }
+
+  @Test
+  void requestBuild_keepsTheRuleSets_ofAReusedBuild() {
+    VsumBuild existing = succeeded(inputs.fingerprint(), Instant.now());
+    existing.setConstraintRuleSets(List.of("Earlier"));
+
+    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+
+    assertThat(request.build().getConstraintRuleSets()).containsExactly("Earlier");
+    verify(inputCollector, never()).collectConstraintRuleSetNames(any());
+  }
+
+  @Test
+  void runBuild_recordsTheRuleSets_whenItAdoptsTheArtifactOfATwin() {
+    succeeded(inputs.fingerprint(), Instant.now());
+    VsumBuild queued = save(build(inputs.fingerprint(), VsumBuildStatus.QUEUED, false));
+    when(inputCollector.collectConstraintRuleSetNames(vsum)).thenReturn(RULE_SETS);
+
+    service.runBuild(queued.getId());
+
+    assertThat(queued.getStatus()).isEqualTo(VsumBuildStatus.SUCCEEDED);
+    assertThat(queued.getConstraintRuleSets()).isEqualTo(RULE_SETS);
+  }
+
+  @Test
   void runBuild_ignoresBuildsThatAreNoLongerQueued() {
     VsumBuild failed = save(build(inputs.fingerprint(), VsumBuildStatus.FAILED, false));
 
@@ -560,6 +608,35 @@ class VsumBuildServiceTest {
 
     assertThat(build.getArtifact()).isSameAs(twin.getArtifact());
     assertThat(version.getNumber()).isEqualTo(1);
+  }
+
+  @Test
+  void runBuild_leavesTheRuleSetsOfAVersionsBuildUnknown() {
+    VsumVersion version = pendingVersion();
+    VsumBuild build = service.queue(vsum, user, "pending");
+    version.setBuild(build);
+    when(vsumVersionRepository.findByBuildId(build.getId())).thenReturn(Optional.of(version));
+
+    service.runBuild(build.getId());
+
+    assertThat(build.getStatus()).isEqualTo(VsumBuildStatus.SUCCEEDED);
+    assertThat(build.getConstraintRuleSets()).isNull();
+    verify(inputCollector, never()).collectConstraintRuleSetNames(any());
+  }
+
+  @Test
+  void runBuild_takesTheRuleSetsOfTheTwin_whenAVersionsBuildAdoptsItsArtifact() {
+    VsumVersion version = pendingVersion();
+    VsumBuild twin = succeeded(snapshotInputs(version).fingerprint(), Instant.now());
+    twin.setConstraintRuleSets(RULE_SETS);
+    VsumBuild build = service.queue(vsum, user, "pending");
+    version.setBuild(build);
+    when(vsumVersionRepository.findByBuildId(build.getId())).thenReturn(Optional.of(version));
+
+    service.runBuild(build.getId());
+
+    assertThat(build.getConstraintRuleSets()).isEqualTo(RULE_SETS);
+    verify(inputCollector, never()).collectConstraintRuleSetNames(any());
   }
 
   @Test

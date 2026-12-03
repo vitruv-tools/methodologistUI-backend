@@ -77,6 +77,25 @@ class VsumBuildMapperTest {
     assertThat(json.get("vsumId").asLong()).isEqualTo(7L);
   }
 
+  @Test
+  void toResponse_mapsTheConstraintRuleSetsOfTheBuild() {
+    VsumBuild build = build(VsumBuildStatus.SUCCEEDED);
+    build.setConstraintRuleSets(List.of("Prices", "Stock"));
+
+    VsumBuildResponse response = mapper.toResponse(build);
+
+    assertThat(response.getConstraintRuleSets()).containsExactly("Prices", "Stock");
+    JsonNode json = objectMapper.valueToTree(response);
+    assertThat(json.get("constraintRuleSets").get(1).asText()).isEqualTo("Stock");
+  }
+
+  @Test
+  void toResponse_leavesUnknownConstraintRuleSetsOutOfTheJson() {
+    JsonNode json = objectMapper.valueToTree(mapper.toResponse(build(VsumBuildStatus.SUCCEEDED)));
+
+    assertThat(json.has("constraintRuleSets")).isFalse();
+  }
+
   private static VsumBuild build(VsumBuildStatus status) {
     Vsum vsum = new Vsum();
     vsum.setId(7L);
