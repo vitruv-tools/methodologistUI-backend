@@ -135,14 +135,62 @@ class DockerEphemeralBuildServiceTest {
     assertThat(res.getReport()).contains("Crash: cannot start");
   }
 
+  @Test
+  void crash_runtimeException_isFailure() {
+    testableService.runtimeOnStart = new IllegalStateException("bad command");
+
+    BuildResult res = testableService.buildAndValidate(input(5L));
+
+    assertThat(res.isSuccess()).isFalse();
+    assertThat(res.getErrors()).isEqualTo(1);
+    assertThat(res.getReport()).contains("Crash: bad command");
+  }
+
+  @Test
+  void interrupted_isFailure_andRestoresInterruptFlag() {
+    testableService.fake =
+        new FakeProcess(0, "", 0, null) {
+          @Override
+          public boolean waitFor(long timeout, java.util.concurrent.TimeUnit unit)
+              throws InterruptedException {
+            throw new InterruptedException("interrupted");
+          }
+        };
+
+    try {
+      BuildResult res = testableService.buildAndValidate(input(6L));
+
+      assertThat(res.isSuccess()).isFalse();
+      assertThat(res.getErrors()).isEqualTo(1);
+      assertThat(res.getReport()).contains("Crash: interrupted");
+      assertThat(Thread.currentThread().isInterrupted()).isTrue();
+    } finally {
+      // clear the flag so that it does not leak into other tests
+      Thread.interrupted();
+    }
+  }
+
+  private static MetamodelBuildInput input(long metaModelId) {
+    return MetamodelBuildService.MetamodelBuildInput.builder()
+        .metaModelId(metaModelId)
+        .ecoreBytes(ECORE)
+        .genModelBytes(GEN)
+        .runMwe2(true)
+        .build();
+  }
+
   static class TestableService extends DockerEphemeralBuildService {
     FakeProcess fake;
     IOException throwOnStart;
+    RuntimeException runtimeOnStart;
 
     @Override
     protected Process startProcess(List<String> cmd) throws IOException {
       if (throwOnStart != null) {
         throw throwOnStart;
+      }
+      if (runtimeOnStart != null) {
+        throw runtimeOnStart;
       }
       return fake == null ? FakeProcess.withExit(0, "") : fake;
     }

@@ -196,8 +196,9 @@ public class OclLspWebSocketHandler
         session.sendMessage(new TextMessage(new String(buf, 0, read)));
       } catch (NumberFormatException e) {
         logger.warn("Invalid Content-Length header from OCL-LSP for session {}", session.getId());
-      } catch (Exception e) {
-        // usually the client has disconnected
+      } catch (IOException | RuntimeException e) {
+        // usually the client has disconnected; a malformed or truncated frame must not end the
+        // reader thread either
         logger.debug("Could not relay an OCL-LSP message to session {}", session.getId(), e);
       }
     }

@@ -56,7 +56,7 @@ public class DockerEphemeralBuildService implements MetamodelBuildService {
       List<String> cmd = buildCommand(ecore, gen, outDir);
       Process process = startProcess(cmd);
       return evaluateProcessResult(process, outDir);
-    } catch (Exception e) {
+    } catch (IOException | InterruptedException | RuntimeException e) {
       if (e instanceof InterruptedException) {
         Thread.currentThread().interrupt();
       }

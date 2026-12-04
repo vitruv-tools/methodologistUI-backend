@@ -92,7 +92,7 @@ public class KeycloakApiHandler {
               new ExchangeTokenPostBody(token, userId),
               new TypeReference<Map<String, String>>() {});
       formData.setAll(fieldMap);
-    } catch (Exception e) {
+    } catch (IllegalArgumentException e) {
       throw new ParseThirdPartyApiResponseException(e.getMessage());
     }
 

@@ -7,6 +7,8 @@ import static tools.vitruv.methodologist.messages.Error.USER_WRONG_PASSWORD_ERRO
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotAuthorizedException;
+import jakarta.ws.rs.ProcessingException;
+import jakarta.ws.rs.WebApplicationException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -158,12 +160,32 @@ class KeycloakServiceTest {
 
   @Test
   void verifyUserPasswordOrThrow_throwsUncheckedRuntime_withTheCause_whenKeycloakFails() {
-    RuntimeException serverError = new RuntimeException("server error");
+    WebApplicationException serverError =
+        new WebApplicationException("server error", HttpStatus.INTERNAL_SERVER_ERROR.value());
     keycloakGateway.verifyPasswordException = serverError;
 
     assertThatThrownBy(() -> keycloakService.verifyUserPasswordOrThrow("alice", "password"))
         .isInstanceOf(UncheckedRuntimeException.class)
         .hasCause(serverError);
+  }
+
+  @Test
+  void verifyUserPasswordOrThrow_throwsUncheckedRuntime_withTheCause_whenKeycloakIsUnreachable() {
+    ProcessingException connectionError = new ProcessingException("connection refused");
+    keycloakGateway.verifyPasswordException = connectionError;
+
+    assertThatThrownBy(() -> keycloakService.verifyUserPasswordOrThrow("alice", "password"))
+        .isInstanceOf(UncheckedRuntimeException.class)
+        .hasCause(connectionError);
+  }
+
+  @Test
+  void verifyUserPasswordOrThrow_doesNotWrapUnexpectedRuntimeExceptions() {
+    IllegalStateException unexpected = new IllegalStateException("unexpected");
+    keycloakGateway.verifyPasswordException = unexpected;
+
+    assertThatThrownBy(() -> keycloakService.verifyUserPasswordOrThrow("alice", "password"))
+        .isSameAs(unexpected);
   }
 
   @Test

@@ -1,14 +1,22 @@
 package tools.vitruv.methodologist.lsp;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.AppenderBase;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +31,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -92,6 +101,57 @@ class AbstractLspWebSocketHandlerTest {
                     message instanceof TextMessage text
                         && text.getPayload().contains("\"type\":\"workspaceReady\"")
                         && text.getPayload().contains(sessionDir.toUri().toString())));
+  }
+
+  @Test
+  void afterConnectionEstablished_keepsSession_whenWorkspaceReadyCannotBeSentAfterDelay()
+      throws Exception {
+    assertDelayedWorkspaceReadyFailureIsTolerated(new IOException("client gone"));
+  }
+
+  @Test
+  void afterConnectionEstablished_keepsSession_whenClosedSessionRefusesWorkspaceReady()
+      throws Exception {
+    assertDelayedWorkspaceReadyFailureIsTolerated(new IllegalStateException("session closed"));
+  }
+
+  private void assertDelayedWorkspaceReadyFailureIsTolerated(Exception sendFailure)
+      throws Exception {
+    Path sessionDir = Files.createDirectory(tempRoot.resolve("session"));
+    handler.launch =
+        new AbstractLspWebSocketHandler.LspLaunch(
+            sessionDir,
+            sessionDir,
+            List.of(AbstractLspWebSocketHandler.javaExecutable(), "-version"));
+    doThrow(sendFailure).when(session).sendMessage(any());
+
+    Logger logger = (Logger) LoggerFactory.getLogger(TestHandler.class);
+    Level previousLevel = logger.getLevel();
+    CountDownLatch failureLogged = new CountDownLatch(1);
+    AppenderBase<ILoggingEvent> appender =
+        new AppenderBase<>() {
+          @Override
+          protected void append(ILoggingEvent event) {
+            if (event.getFormattedMessage().startsWith("Could not send workspaceReady")
+                && event.getThrowableProxy() != null
+                && event.getThrowableProxy().getMessage().equals(sendFailure.getMessage())) {
+              failureLogged.countDown();
+            }
+          }
+        };
+    appender.start();
+    logger.setLevel(Level.DEBUG);
+    logger.addAppender(appender);
+    try {
+      handler.afterConnectionEstablished(session);
+
+      assertThat(failureLogged.await(5, TimeUnit.SECONDS)).isTrue();
+    } finally {
+      logger.detachAppender(appender);
+      logger.setLevel(previousLevel);
+    }
+    assertThat(handler.sessions).containsKey(SESSION_ID);
+    verify(session, never()).close(any());
   }
 
   @Test

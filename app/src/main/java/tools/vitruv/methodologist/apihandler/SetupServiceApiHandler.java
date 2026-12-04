@@ -181,7 +181,9 @@ public class SetupServiceApiHandler {
               .block();
     } catch (SetupServiceException e) {
       throw e;
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
+      // block() surfaces several runtime types (WebClientException, codec errors,
+      // DataBufferLimitException, Reactor-wrapped errors); all become SetupServiceException.
       throw new SetupServiceException(
           "Failed to call setup-service validation: " + e.getMessage(), e);
     }
@@ -225,7 +227,9 @@ public class SetupServiceApiHandler {
               .block();
     } catch (SetupServiceException e) {
       throw e;
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
+      // block() surfaces several runtime types (WebClientException, codec errors,
+      // DataBufferLimitException, Reactor-wrapped errors); all become SetupServiceException.
       throw new SetupServiceException(
           "Failed to call setup-service '" + uri + "': " + e.getMessage(), e);
     }
@@ -281,7 +285,9 @@ public class SetupServiceApiHandler {
               .block();
     } catch (SetupServiceException e) {
       throw e;
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
+      // block() surfaces several runtime types (WebClientException, codec errors,
+      // DataBufferLimitException, Reactor-wrapped errors); all become SetupServiceException.
       throw new SetupServiceException(
           "Failed to call setup-service '" + uri + "': " + e.getMessage(), e);
     }
@@ -337,7 +343,9 @@ public class SetupServiceApiHandler {
       return inspection;
     } catch (SetupServiceException e) {
       throw e;
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
+      // block() surfaces several runtime types (WebClientException, codec errors,
+      // DataBufferLimitException, Reactor-wrapped errors); all become SetupServiceException.
       throw new SetupServiceException(
           "Failed to call setup-service '" + INSPECT_GENMODEL_URL + "': " + e.getMessage(), e);
     }

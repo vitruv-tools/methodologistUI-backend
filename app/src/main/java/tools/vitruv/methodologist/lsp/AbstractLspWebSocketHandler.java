@@ -323,7 +323,7 @@ public abstract class AbstractLspWebSocketHandler<P extends LspSessionProcess>
               try {
                 String rootUriMessage = workspaceReadyMessage(projectDir);
                 session.sendMessage(new TextMessage(rootUriMessage));
-              } catch (Exception e) {
+              } catch (IOException | IllegalStateException e) {
                 // usually the client has disconnected in the meantime
                 logger.debug(
                     "Could not send workspaceReady to {} session {}",
@@ -410,7 +410,9 @@ public abstract class AbstractLspWebSocketHandler<P extends LspSessionProcess>
       }
       try {
         serverProcess.destroy();
-      } catch (Exception e) {
+      } catch (RuntimeException e) {
+        // destroy() is implemented by subclasses; whatever it throws, the session must still be
+        // cleaned up without breaking the close, error or inactivity callback calling this
         logger.warn("Stopping the {} process of session {} failed", serverName(), sessionId, e);
       } finally {
         cleanupTempDir(serverProcess.tempDir());
