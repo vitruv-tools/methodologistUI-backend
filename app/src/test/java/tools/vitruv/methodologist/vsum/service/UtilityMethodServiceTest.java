@@ -54,7 +54,7 @@ import tools.vitruv.methodologist.vsum.utilitymethod.XtendUtilityCompiler;
 @ExtendWith(MockitoExtension.class)
 class UtilityMethodServiceTest {
 
-  private static final String EMAIL = "test@example.com";
+  private static final Long CALLER_ID = 1L;
   private static final long VSUM_ID = 10L;
   private static final String SIMULINK = "tools.vitruv.methodologisttemplate.model.simulink.*";
 
@@ -99,8 +99,8 @@ class UtilityMethodServiceTest {
     lenient()
         .when(
             vsumUserRepository
-                .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                    VSUM_ID, EMAIL))
+                .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+                    VSUM_ID, CALLER_ID))
         .thenReturn(Optional.of(VsumUser.builder().vsum(vsum).role(VsumRole.MEMBER).build()));
     lenient()
         .when(vsumMetaModelRepository.findByVsumId(VSUM_ID))
@@ -120,7 +120,7 @@ class UtilityMethodServiceTest {
 
   @Test
   void create_savesUtilityMethodAndReturnsGeneratedJava() {
-    UtilityMethodResponse response = service.create(EMAIL, VSUM_ID, subSystemsRequest());
+    UtilityMethodResponse response = service.create(CALLER_ID, VSUM_ID, subSystemsRequest());
 
     ArgumentCaptor<UtilityMethod> saved = ArgumentCaptor.forClass(UtilityMethod.class);
     verify(utilityMethodRepository).save(saved.capture());
@@ -141,7 +141,7 @@ class UtilityMethodServiceTest {
     stored.add(utilityMethod(1L, "GetAllSubSystems", "int", "1"));
     UtilityMethodRequest request = subSystemsRequest();
 
-    assertThatThrownBy(() -> service.create(EMAIL, VSUM_ID, request))
+    assertThatThrownBy(() -> service.create(CALLER_ID, VSUM_ID, request))
         .isInstanceOf(UtilityMethodValidationException.class)
         .hasMessageContaining("already exists");
     verify(utilityMethodRepository, never()).save(any());
@@ -158,7 +158,7 @@ class UtilityMethodServiceTest {
             List.of(SIMULINK),
             "model.contians.size");
 
-    assertThatThrownBy(() -> service.create(EMAIL, VSUM_ID, request))
+    assertThatThrownBy(() -> service.create(CALLER_ID, VSUM_ID, request))
         .isInstanceOf(UtilityMethodValidationException.class)
         .hasMessageContaining("Line 1, column 7")
         .hasMessageContaining("contians");
@@ -172,39 +172,37 @@ class UtilityMethodServiceTest {
     UtilityMethodRequest keyword =
         new UtilityMethodRequest("def", null, "int", List.of(), List.of(), "1");
 
-    assertThat(service.create(EMAIL, VSUM_ID, ocl).problems()).isEmpty();
-    assertThatThrownBy(() -> service.create(EMAIL, VSUM_ID, keyword))
+    assertThat(service.create(CALLER_ID, VSUM_ID, ocl).problems()).isEmpty();
+    assertThatThrownBy(() -> service.create(CALLER_ID, VSUM_ID, keyword))
         .isInstanceOf(UtilityMethodValidationException.class)
         .hasMessageContaining("keyword");
   }
 
   @Test
   void create_throwsAccessDenied_whenCallerIsNoMember() {
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                VSUM_ID, "other@example.com"))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            VSUM_ID, 2L))
         .thenReturn(Optional.empty());
     UtilityMethodRequest request = subSystemsRequest();
 
-    assertThatThrownBy(() -> service.create("other@example.com", VSUM_ID, request))
+    assertThatThrownBy(() -> service.create(2L, VSUM_ID, request))
         .isInstanceOf(AccessDeniedException.class);
   }
 
   @Test
   void writes_throwAccessDenied_whenCallerIsAViewer() {
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                VSUM_ID, "viewer@example.com"))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            VSUM_ID, 3L))
         .thenReturn(Optional.of(VsumUser.builder().vsum(vsum).role(VsumRole.VIEWER).build()));
     UtilityMethodRequest request = subSystemsRequest();
 
-    assertThatThrownBy(() -> service.create("viewer@example.com", VSUM_ID, request))
+    assertThatThrownBy(() -> service.create(3L, VSUM_ID, request))
         .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(() -> service.update("viewer@example.com", VSUM_ID, 1L, request))
+    assertThatThrownBy(() -> service.update(3L, VSUM_ID, 1L, request))
         .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(() -> service.delete("viewer@example.com", VSUM_ID, 1L))
+    assertThatThrownBy(() -> service.delete(3L, VSUM_ID, 1L))
         .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(() -> service.preview("viewer@example.com", VSUM_ID, null, request))
+    assertThatThrownBy(() -> service.preview(3L, VSUM_ID, null, request))
         .isInstanceOf(AccessDeniedException.class);
 
     verify(utilityMethodRepository, never()).save(any());
@@ -213,12 +211,11 @@ class UtilityMethodServiceTest {
 
   @Test
   void reads_areAllowed_whenCallerIsAViewer() {
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                VSUM_ID, "viewer@example.com"))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            VSUM_ID, 3L))
         .thenReturn(Optional.of(VsumUser.builder().vsum(vsum).role(VsumRole.VIEWER).build()));
 
-    assertThat(service.findAll("viewer@example.com", VSUM_ID)).isNotNull();
+    assertThat(service.findAll(3L, VSUM_ID)).isNotNull();
   }
 
   // ── update ───────────────────────────────────────────────────────────────
@@ -232,7 +229,7 @@ class UtilityMethodServiceTest {
     UtilityMethodRequest rename =
         new UtilityMethodRequest("renamed", null, "int", List.of(), List.of(), "1");
 
-    assertThatThrownBy(() -> service.update(EMAIL, VSUM_ID, 1L, rename))
+    assertThatThrownBy(() -> service.update(CALLER_ID, VSUM_ID, 1L, rename))
         .isInstanceOf(UtilityMethodValidationException.class)
         .hasMessageContaining("caller");
     assertThat(callee.getName()).isEqualTo("base");
@@ -246,7 +243,7 @@ class UtilityMethodServiceTest {
     UtilityMethodRequest request =
         new UtilityMethodRequest("answer", "The answer.", "int", List.of(), List.of(), " 42 ");
 
-    UtilityMethodResponse response = service.update(EMAIL, VSUM_ID, 1L, request);
+    UtilityMethodResponse response = service.update(CALLER_ID, VSUM_ID, 1L, request);
 
     assertThat(existing.getBody()).isEqualTo("42");
     assertThat(existing.getDescription()).isEqualTo("The answer.");
@@ -258,7 +255,7 @@ class UtilityMethodServiceTest {
     when(utilityMethodRepository.findByIdAndVsumId(99L, VSUM_ID)).thenReturn(Optional.empty());
     UtilityMethodRequest request = subSystemsRequest();
 
-    assertThatThrownBy(() -> service.update(EMAIL, VSUM_ID, 99L, request))
+    assertThatThrownBy(() -> service.update(CALLER_ID, VSUM_ID, 99L, request))
         .isInstanceOf(NotFoundException.class);
   }
 
@@ -271,7 +268,7 @@ class UtilityMethodServiceTest {
     when(utilityMethodRepository.findByIdAndVsumId(1L, VSUM_ID))
         .thenReturn(Optional.of(utilityMethod));
 
-    service.delete(EMAIL, VSUM_ID, 1L);
+    service.delete(CALLER_ID, VSUM_ID, 1L);
 
     verify(utilityMethodRepository).delete(utilityMethod);
   }
@@ -283,7 +280,7 @@ class UtilityMethodServiceTest {
     stored.add(utilityMethod(2L, "caller", "int", "Utility.base() + 1"));
     when(utilityMethodRepository.findByIdAndVsumId(1L, VSUM_ID)).thenReturn(Optional.of(callee));
 
-    assertThatThrownBy(() -> service.delete(EMAIL, VSUM_ID, 1L))
+    assertThatThrownBy(() -> service.delete(CALLER_ID, VSUM_ID, 1L))
         .isInstanceOf(UtilityMethodValidationException.class)
         .hasMessageContaining("used by: caller");
     verify(utilityMethodRepository, never()).delete(any(UtilityMethod.class));
@@ -296,7 +293,7 @@ class UtilityMethodServiceTest {
     stored.add(utilityMethod(1L, "getAllSubSystems", "int", "1"));
 
     UtilityMethodPreviewResponse preview =
-        service.preview(EMAIL, VSUM_ID, null, subSystemsRequest());
+        service.preview(CALLER_ID, VSUM_ID, null, subSystemsRequest());
 
     assertThat(preview.problems())
         .extracting(p -> p.message())
@@ -306,7 +303,7 @@ class UtilityMethodServiceTest {
     assertThat(preview.xtendDefinition()).contains("filter(SubSystem)");
 
     UtilityMethodPreviewResponse ofEdited =
-        service.preview(EMAIL, VSUM_ID, 1L, subSystemsRequest());
+        service.preview(CALLER_ID, VSUM_ID, 1L, subSystemsRequest());
 
     assertThat(ofEdited.problems()).as("the edited method's own name is free").isEmpty();
     assertThat(ofEdited.javaMethod()).contains("Iterators.<SubSystem>filter(");
@@ -323,7 +320,7 @@ class UtilityMethodServiceTest {
             List.of(SIMULINK),
             "val x = 1\nmodel.contians.size + x");
 
-    UtilityMethodPreviewResponse preview = service.preview(EMAIL, VSUM_ID, null, request);
+    UtilityMethodPreviewResponse preview = service.preview(CALLER_ID, VSUM_ID, null, request);
 
     assertThat(preview.javaMethod()).isNull();
     assertThat(preview.problems())
@@ -341,10 +338,10 @@ class UtilityMethodServiceTest {
   void checkName_reportsInvalidAndTakenNames() {
     stored.add(utilityMethod(1L, "taken", "int", "1"));
 
-    assertThat(service.checkName(EMAIL, VSUM_ID, "free", null).available()).isTrue();
-    assertThat(service.checkName(EMAIL, VSUM_ID, "Taken", null).available()).isFalse();
-    assertThat(service.checkName(EMAIL, VSUM_ID, "taken", 1L).available()).isTrue();
-    assertThat(service.checkName(EMAIL, VSUM_ID, "not valid", null).message())
+    assertThat(service.checkName(CALLER_ID, VSUM_ID, "free", null).available()).isTrue();
+    assertThat(service.checkName(CALLER_ID, VSUM_ID, "Taken", null).available()).isFalse();
+    assertThat(service.checkName(CALLER_ID, VSUM_ID, "taken", 1L).available()).isTrue();
+    assertThat(service.checkName(CALLER_ID, VSUM_ID, "not valid", null).message())
         .contains("not a valid Java method name");
   }
 
@@ -353,7 +350,7 @@ class UtilityMethodServiceTest {
     stored.add(utilityMethod(1L, "answer", "int", "42"));
     stored.add(utilityMethod(2L, "broken", "int", "nope"));
 
-    UtilityMethodClassResponse response = service.generatedClass(EMAIL, VSUM_ID);
+    UtilityMethodClassResponse response = service.generatedClass(CALLER_ID, VSUM_ID);
 
     assertThat(response.qualifiedClassName())
         .isEqualTo("tools.vitruv.methodologisttemplate.consistency.utils.Utility");
@@ -365,7 +362,7 @@ class UtilityMethodServiceTest {
 
   @Test
   void availableTypes_listsTheVsumsMetamodelTypes() {
-    List<UtilityMethodTypeResponse> types = service.availableTypes(EMAIL, VSUM_ID);
+    List<UtilityMethodTypeResponse> types = service.availableTypes(CALLER_ID, VSUM_ID);
 
     assertThat(types)
         .extracting(UtilityMethodTypeResponse::qualifiedName)

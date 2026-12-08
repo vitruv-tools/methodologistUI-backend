@@ -54,8 +54,8 @@ public class VsumUserController {
   public ResponseTemplateDto<Void> invite(
       KeycloakAuthentication authentication,
       @Valid @RequestBody VsumInvitationPostRequest vsumInvitationPostRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumInvitationService.invite(callerEmail, vsumInvitationPostRequest);
+    Long callerId = authentication.getUserId();
+    vsumInvitationService.invite(callerId, vsumInvitationPostRequest);
     return ResponseTemplateDto.<Void>builder().message(VSUM_INVITATION_SENT_SUCCESSFULLY).build();
   }
 
@@ -76,8 +76,8 @@ public class VsumUserController {
   public ResponseTemplateDto<Void> addMember(
       KeycloakAuthentication authentication,
       @Valid @RequestBody VsumUserPostRequest vsumUserPostRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumUserService.addMember(callerEmail, vsumUserPostRequest);
+    Long callerId = authentication.getUserId();
+    vsumUserService.addMember(callerId, vsumUserPostRequest);
     return ResponseTemplateDto.<Void>builder().message(VSUM_USER_CREATED_SUCCESSFULLY).build();
   }
 
@@ -93,8 +93,8 @@ public class VsumUserController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<List<VsumUserResponse>> findAllMemberByVsum(
       KeycloakAuthentication authentication, @PathVariable Long vsumId) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    List<VsumUserResponse> response = vsumUserService.findAllMemberByVsum(callerEmail, vsumId);
+    Long callerId = authentication.getUserId();
+    List<VsumUserResponse> response = vsumUserService.findAllMemberByVsum(callerId, vsumId);
     return ResponseTemplateDto.<List<VsumUserResponse>>builder().data(response).build();
   }
 
@@ -113,8 +113,8 @@ public class VsumUserController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> deleteMember(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumUserService.deleteMember(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    vsumUserService.deleteMember(callerId, id);
     return ResponseTemplateDto.<Void>builder().message(VSUM_USER_DELETED_SUCCESSFULLY).build();
   }
 }

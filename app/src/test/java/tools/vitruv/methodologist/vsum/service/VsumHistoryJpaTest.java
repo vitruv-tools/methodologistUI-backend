@@ -231,14 +231,12 @@ class VsumHistoryJpaTest {
     Long target = snapshot(vsum, true, NOW.minus(Duration.ofHours(3)));
     Long oldestOther = snapshot(vsum, false, NOW.minus(Duration.ofHours(2)));
     User user = vsum.getUser();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(user.getEmail()))
-        .thenReturn(Optional.of(user));
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), user.getEmail()))
+    when(userRepository.findByIdAndRemovedAtIsNull(user.getId())).thenReturn(Optional.of(user));
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), user.getId()))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.OWNER).build()));
 
-    transaction.executeWithoutResult(status -> service.revert(user.getEmail(), target));
+    transaction.executeWithoutResult(status -> service.revert(user.getId(), target));
 
     List<Long> ids = ids(vsum);
     assertThat(ids).hasSize(3).contains(newest, target).doesNotContain(oldestOther);

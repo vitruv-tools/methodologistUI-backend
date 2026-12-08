@@ -35,9 +35,9 @@ public class VsumHistoryController {
   /**
    * Retrieves VSUM history snapshots for the authenticated caller and the specified VSUM id.
    *
-   * <p>The caller's email is extracted from the provided {@code KeycloakAuthentication} and used to
-   * filter results. This method delegates to {@link VsumHistoryService#findAllByVsumId(String,
-   * String)} which returns a list of {@link
+   * <p>The caller's ID is taken from the provided {@code KeycloakAuthentication} and used to filter
+   * results. This method delegates to {@link VsumHistoryService#findAllByVsumId(Long, Long)} which
+   * returns a list of {@link
    * tools.vitruv.methodologist.vsum.controller.dto.response.VsumHistoryResponse} DTOs ordered by
    * creation time.
    *
@@ -52,19 +52,19 @@ public class VsumHistoryController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<List<VsumHistoryResponse>> findAllByUser(
       KeycloakAuthentication authentication, @PathVariable Long vsumId) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<List<VsumHistoryResponse>>builder()
-        .data(vsumHistoryService.findAllByVsumId(callerEmail, vsumId))
+        .data(vsumHistoryService.findAllByVsumId(callerId, vsumId))
         .build();
   }
 
   /**
    * Revert the VSUM to the state captured by the specified history entry.
    *
-   * <p>Requires the caller to have role `user`. The caller's email is extracted from the provided
-   * {@code KeycloakAuthentication} and used to authorize the revert operation. The work is
-   * delegated to {@link VsumHistoryService#revert(String, Long)} which may throw runtime exceptions
-   * (for example when the history entry or permission is not found).
+   * <p>Requires the caller to have role `user`. The caller's ID is taken from the provided {@code
+   * KeycloakAuthentication} and used to authorize the revert operation. The work is delegated to
+   * {@link VsumHistoryService#revert(Long, Long)} which may throw runtime exceptions (for example
+   * when the history entry or permission is not found).
    *
    * @param authentication the caller's Keycloak authentication token; used to obtain the caller
    *     email
@@ -75,8 +75,8 @@ public class VsumHistoryController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<List<VsumHistoryResponse>> revert(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumHistoryService.revert(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    vsumHistoryService.revert(callerId, id);
     return ResponseTemplateDto.<List<VsumHistoryResponse>>builder()
         .message(VSUM_HISTORY_REVERT_WAS_SUCCESSFULLY)
         .build();

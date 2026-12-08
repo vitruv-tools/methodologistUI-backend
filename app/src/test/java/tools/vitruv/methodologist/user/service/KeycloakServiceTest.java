@@ -35,21 +35,11 @@ class KeycloakServiceTest {
   }
 
   @Test
-  void assignUserRole_assignsRole_whenUserExists() {
-    keycloakGateway.addUser("alice", "user-1");
-
-    keycloakService.assignUserRole("alice", "USER");
+  void assignUserRole_assignsTheRole_toTheKeycloakUserWithTheId() {
+    keycloakService.assignUserRole("user-1", "USER");
 
     assertThat(keycloakGateway.assignedRoleUserId).isEqualTo("user-1");
     assertThat(keycloakGateway.assignedRole).isEqualTo("USER");
-  }
-
-  @Test
-  void assignUserRole_throwsNotFound_whenUserDoesNotExist() {
-    assertThatThrownBy(() -> keycloakService.assignUserRole("missing", "USER"))
-        .isInstanceOf(NotFoundException.class);
-
-    assertThat(keycloakGateway.assignedRole).isNull();
   }
 
   @Test
@@ -114,22 +104,12 @@ class KeycloakServiceTest {
   }
 
   @Test
-  void updateUserProfile_updatesNames_whenUserExists() {
-    keycloakGateway.addUser("alice", "user-1");
-
-    keycloakService.updateUserProfile("alice", "Alicia", "Smith");
+  void updateUserProfile_updatesTheNames_ofTheKeycloakUserWithTheId() {
+    keycloakService.updateUserProfile("user-1", "Alicia", "Smith");
 
     assertThat(keycloakGateway.updatedUserId).isEqualTo("user-1");
     assertThat(keycloakGateway.updatedFirstName).isEqualTo("Alicia");
     assertThat(keycloakGateway.updatedLastName).isEqualTo("Smith");
-  }
-
-  @Test
-  void updateUserProfile_throwsNotFound_whenUserDoesNotExist() {
-    assertThatThrownBy(() -> keycloakService.updateUserProfile("missing", "Alicia", "Smith"))
-        .isInstanceOf(NotFoundException.class);
-
-    assertThat(keycloakGateway.updatedUserId).isNull();
   }
 
   @Test
@@ -282,6 +262,21 @@ class KeycloakServiceTest {
     final boolean result = keycloakService.existUserByEmail("missing@example.com");
 
     assertThat(result).isFalse();
+  }
+
+  @Test
+  void findAccountByEmail_returnsTheIdAndUsername_ofTheKeycloakUserWithTheEmail() {
+    keycloakGateway.addUser("alice", "alice@example.com", "user-1");
+
+    assertThat(keycloakService.findAccountByEmail("alice@example.com"))
+        .contains(new KeycloakService.KeycloakAccount("user-1", "alice"));
+  }
+
+  @Test
+  void findAccountByEmail_isEmpty_whenNoKeycloakUserHasTheEmail() {
+    keycloakGateway.addUser("alice", "alice@example.com", "user-1");
+
+    assertThat(keycloakService.findAccountByEmail("missing@example.com")).isEmpty();
   }
 
   @Test

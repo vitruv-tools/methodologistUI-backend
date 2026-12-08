@@ -35,9 +35,9 @@ public class VsumValidationController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<VsumValidationResponse> findLatest(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<VsumValidationResponse>builder()
-        .data(vsumValidationService.findLatestResult(callerEmail, id).orElse(null))
+        .data(vsumValidationService.findLatestResult(callerId, id).orElse(null))
         .build();
   }
 }

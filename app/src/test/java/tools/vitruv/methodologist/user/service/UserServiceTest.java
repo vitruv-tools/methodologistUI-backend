@@ -74,6 +74,7 @@ import tools.vitruv.methodologist.vsum.service.VsumInvitationService;
 @ExtendWith(MockitoExtension.class)
 class UserServiceTest {
   private static final String KEYCLOAK_ID = "4f2a0c1e-8b7d-4e3a-9c6f-1d2e3f4a5b6c";
+  private static final long CALLER_ID = 3L;
 
   @Mock private UserMapper userMapper;
   @Mock private UserRepository userRepository;
@@ -246,11 +247,11 @@ class UserServiceTest {
     existing.setId(id);
     existing.setEmail("alice@example.com");
     existing.setUsername("alice");
+    existing.setKeycloakId(KEYCLOAK_ID);
 
     UserPutRequest put = UserPutRequest.builder().firstName("Alicia").lastName("Doe").build();
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("alice@example.com"))
-        .thenReturn(Optional.of(existing));
+    when(userRepository.findByIdAndRemovedAtIsNull(id)).thenReturn(Optional.of(existing));
     doAnswer(
             invocation -> {
               User user = invocation.getArgument(1);
@@ -261,11 +262,11 @@ class UserServiceTest {
         .when(userMapper)
         .updateByUserPutRequest(put, existing);
 
-    User result = userService.update("alice@example.com", id, put);
+    User result = userService.update(id, id, put);
 
     assertThat(result).isSameAs(existing);
     verify(userMapper).updateByUserPutRequest(eq(put), eq(existing));
-    verify(keycloakService).updateUserProfile("alice", "Alicia", "Doe");
+    verify(keycloakService).updateUserProfile(KEYCLOAK_ID, "Alicia", "Doe");
     verify(userRepository).save(existing);
   }
 
@@ -276,10 +277,10 @@ class UserServiceTest {
     existing.setId(id);
     existing.setEmail("alice@example.com");
     existing.setUsername("alice");
+    existing.setKeycloakId(KEYCLOAK_ID);
     UserPutRequest put = UserPutRequest.builder().firstName("Alicia").lastName("Doe").build();
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("alice@example.com"))
-        .thenReturn(Optional.of(existing));
+    when(userRepository.findByIdAndRemovedAtIsNull(id)).thenReturn(Optional.of(existing));
     doAnswer(
             invocation -> {
               User user = invocation.getArgument(1);
@@ -291,9 +292,9 @@ class UserServiceTest {
         .updateByUserPutRequest(put, existing);
     doThrow(new RuntimeException("Keycloak service down"))
         .when(keycloakService)
-        .updateUserProfile("alice", "Alicia", "Doe");
+        .updateUserProfile(KEYCLOAK_ID, "Alicia", "Doe");
 
-    assertThatThrownBy(() -> userService.update("alice@example.com", id, put))
+    assertThatThrownBy(() -> userService.update(id, id, put))
         .isInstanceOf(RuntimeException.class)
         .hasMessageContaining("Keycloak service down");
 
@@ -303,16 +304,15 @@ class UserServiceTest {
   @Test
   void update_throwsAccessDenied_forAnotherUsersId_withoutLookingItUp() {
     User caller = activeUser(42L, "alice@example.com");
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("alice@example.com"))
-        .thenReturn(Optional.of(caller));
+    when(userRepository.findByIdAndRemovedAtIsNull(42L)).thenReturn(Optional.of(caller));
     UserPutRequest put = UserPutRequest.builder().firstName("Changed").lastName("X").build();
 
     // The same answer whether user 8 exists or not, so IDs cannot be probed.
-    assertThatThrownBy(() -> userService.update("alice@example.com", 8L, put))
+    assertThatThrownBy(() -> userService.update(42L, 8L, put))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessage(USER_DOES_NOT_HAVE_ACCESS);
 
-    verify(userRepository, never()).findByIdAndRemovedAtIsNull(any());
+    verify(userRepository, never()).findByIdAndRemovedAtIsNull(8L);
     verify(userMapper, never()).updateByUserPutRequest(any(), any());
     verify(keycloakService, never()).updateUserProfile(any(), any(), any());
     verify(userRepository, never()).save(any());
@@ -320,11 +320,10 @@ class UserServiceTest {
 
   @Test
   void update_throwsAccessDenied_whenCallerHasNoActiveAccount() {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("ghost@example.com"))
-        .thenReturn(Optional.empty());
+    when(userRepository.findByIdAndRemovedAtIsNull(99L)).thenReturn(Optional.empty());
     UserPutRequest put = UserPutRequest.builder().build();
 
-    assertThatThrownBy(() -> userService.update("ghost@example.com", 42L, put))
+    assertThatThrownBy(() -> userService.update(99L, 42L, put))
         .isInstanceOf(AccessDeniedException.class);
 
     verify(userRepository, never()).save(any());
@@ -333,27 +332,25 @@ class UserServiceTest {
   @Test
   void findByEmail_returnsMappedResponse_whenUserExists() {
     long id = 1L;
-    String callerEmail = "dummy@dummy.com";
+    long callerId = 1L;
     User user = new User();
     user.setId(id);
     UserResponse resp = UserResponse.builder().id(id).build();
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(userMapper.toUserResponse(user)).thenReturn(resp);
 
-    UserResponse result = userService.findByEmail(callerEmail);
+    UserResponse result = userService.findCaller(callerId);
 
     assertThat(result).isEqualTo(resp);
   }
 
   @Test
   void findByEmail_throwsNotFound_whenUserMissing() {
-    String callerEmail = "dummy@dummy.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.empty());
+    long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> userService.findByEmail(callerEmail))
+    assertThatThrownBy(() -> userService.findCaller(callerId))
         .isInstanceOf(NotFoundException.class);
   }
 
@@ -362,10 +359,9 @@ class UserServiceTest {
     long id = 11L;
     User user = activeUser(id, "bob@example.com");
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("bob@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(id)).thenReturn(Optional.of(user));
 
-    User result = userService.remove("bob@example.com", id);
+    User result = userService.remove(id, id);
 
     assertThat(result).isSameAs(user);
     assertThat(user.getRemovedAt()).isNotNull();
@@ -377,8 +373,7 @@ class UserServiceTest {
   void remove_publishesTheRemovalOfTheUser_afterMarkingItRemoved() {
     long id = 11L;
     User user = activeUser(id, "bob@example.com");
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("bob@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(id)).thenReturn(Optional.of(user));
     doAnswer(
             invocation -> {
               assertThat(user.getRemovedAt()).isNotNull();
@@ -387,7 +382,7 @@ class UserServiceTest {
         .when(applicationEventPublisher)
         .publishEvent(any(Object.class));
 
-    userService.remove("bob@example.com", id);
+    userService.remove(id, id);
 
     verify(applicationEventPublisher).publishEvent(new UserRemovedEvent(id));
   }
@@ -395,15 +390,14 @@ class UserServiceTest {
   @Test
   void remove_throwsAccessDenied_forAnotherUsersId_withoutLookingItUp() {
     User caller = activeUser(11L, "bob@example.com");
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("bob@example.com"))
-        .thenReturn(Optional.of(caller));
+    when(userRepository.findByIdAndRemovedAtIsNull(11L)).thenReturn(Optional.of(caller));
 
-    assertThatThrownBy(() -> userService.remove("bob@example.com", 77L))
+    assertThatThrownBy(() -> userService.remove(11L, 77L))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessage(USER_DOES_NOT_HAVE_ACCESS);
 
     assertThat(caller.getRemovedAt()).isNull();
-    verify(userRepository, never()).findByIdAndRemovedAtIsNull(any());
+    verify(userRepository, never()).findByIdAndRemovedAtIsNull(77L);
     verify(userRepository, never()).save(any());
     verifyNoInteractions(applicationEventPublisher);
   }
@@ -417,17 +411,16 @@ class UserServiceTest {
 
   @Test
   void searchUserByNameAndEmail_returnsAllExcludingCaller_whenQueryBlank() {
-    String callerEmail = "caller@example.com";
+    long callerId = 3L;
     User caller = new User();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(caller));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
 
     User u1 = new User();
     u1.setId(1L);
     User u2 = new User();
     u2.setId(2L);
     Pageable pageable = PageRequest.of(0, 10);
-    when(userRepository.findAllExcludingEmailOrderByName(callerEmail, pageable))
+    when(userRepository.findAllExcludingCallerOrderByName(callerId, pageable))
         .thenReturn(List.of(u1, u2));
 
     UserResponse r1 = UserResponse.builder().id(1L).build();
@@ -435,73 +428,69 @@ class UserServiceTest {
     when(userMapper.toUserResponse(u1)).thenReturn(r1);
     when(userMapper.toUserResponse(u2)).thenReturn(r2);
 
-    List<UserResponse> result = userService.searchUserByNameAndEmail(callerEmail, "  ", pageable);
+    List<UserResponse> result = userService.searchUserByNameAndEmail(callerId, "  ", pageable);
 
     assertThat(result).containsExactly(r1, r2);
-    verify(userRepository).findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail);
-    verify(userRepository).findAllExcludingEmailOrderByName(callerEmail, pageable);
+    verify(userRepository).findByIdAndRemovedAtIsNull(callerId);
+    verify(userRepository).findAllExcludingCallerOrderByName(callerId, pageable);
     verify(userRepository, never()).searchByNameOrEmailExcludingCaller(any(), any(), any());
   }
 
   @Test
   void searchUserByNameAndEmail_searchesByNameOrEmail_whenQueryProvided() {
-    String callerEmail = "caller@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(new User()));
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(new User()));
 
     User u1 = new User();
     u1.setId(10L);
     String query = "ali";
     Pageable pageable = PageRequest.of(1, 5);
-    when(userRepository.searchByNameOrEmailExcludingCaller(callerEmail, query, pageable))
+    when(userRepository.searchByNameOrEmailExcludingCaller(callerId, query, pageable))
         .thenReturn(List.of(u1));
 
     UserResponse r1 = UserResponse.builder().id(10L).build();
     when(userMapper.toUserResponse(u1)).thenReturn(r1);
 
-    List<UserResponse> result = userService.searchUserByNameAndEmail(callerEmail, query, pageable);
+    List<UserResponse> result = userService.searchUserByNameAndEmail(callerId, query, pageable);
 
     assertThat(result).containsExactly(r1);
-    verify(userRepository).findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail);
-    verify(userRepository).searchByNameOrEmailExcludingCaller(callerEmail, query, pageable);
-    verify(userRepository, never()).findAllExcludingEmailOrderByName(any(), any());
+    verify(userRepository).findByIdAndRemovedAtIsNull(callerId);
+    verify(userRepository).searchByNameOrEmailExcludingCaller(callerId, query, pageable);
+    verify(userRepository, never()).findAllExcludingCallerOrderByName(any(), any());
   }
 
   @Test
   void searchUserByNameAndEmail_trimsQuery_beforeSearching() {
-    String callerEmail = "caller@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(new User()));
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(new User()));
 
     User u = new User();
     u.setId(5L);
     String trimmed = "Alice@example.com";
     Pageable pageable = PageRequest.of(0, 20);
-    when(userRepository.searchByNameOrEmailExcludingCaller(callerEmail, trimmed, pageable))
+    when(userRepository.searchByNameOrEmailExcludingCaller(callerId, trimmed, pageable))
         .thenReturn(List.of(u));
 
     UserResponse r = UserResponse.builder().id(5L).build();
     when(userMapper.toUserResponse(u)).thenReturn(r);
 
     String rawQuery = "  Alice@example.com  ";
-    List<UserResponse> result =
-        userService.searchUserByNameAndEmail(callerEmail, rawQuery, pageable);
+    List<UserResponse> result = userService.searchUserByNameAndEmail(callerId, rawQuery, pageable);
 
     assertThat(result).containsExactly(r);
-    verify(userRepository).searchByNameOrEmailExcludingCaller(callerEmail, trimmed, pageable);
+    verify(userRepository).searchByNameOrEmailExcludingCaller(callerId, trimmed, pageable);
   }
 
   @Test
   void searchUserByNameAndEmail_throwsNotFound_whenCallerMissing() {
-    String callerEmail = "missing@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.empty());
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.empty());
 
     Pageable pageable = PageRequest.of(0, 10);
-    assertThatThrownBy(() -> userService.searchUserByNameAndEmail(callerEmail, "any", pageable))
+    assertThatThrownBy(() -> userService.searchUserByNameAndEmail(callerId, "any", pageable))
         .isInstanceOf(NotFoundException.class);
 
-    verify(userRepository, never()).findAllExcludingEmailOrderByName(any(), any());
+    verify(userRepository, never()).findAllExcludingCallerOrderByName(any(), any());
     verify(userRepository, never()).searchByNameOrEmailExcludingCaller(any(), any(), any());
   }
 
@@ -593,11 +582,11 @@ class UserServiceTest {
     UserPutVerifyRequest req = new UserPutVerifyRequest();
     req.setInputCode("123456");
 
-    String callerEmail = "caller@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail))
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId))
         .thenReturn(Optional.of(user));
 
-    userService.verifyOtp(callerEmail, req);
+    userService.verifyOtp(callerId, req);
 
     assertThat(user.getVerified()).isTrue();
     verify(userRepository).save(user);
@@ -608,11 +597,11 @@ class UserServiceTest {
     UserPutVerifyRequest req = new UserPutVerifyRequest();
     req.setInputCode("123456");
 
-    String callerEmail = "caller@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail))
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> userService.verifyOtp(callerEmail, req))
+    assertThatThrownBy(() -> userService.verifyOtp(callerId, req))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -630,11 +619,11 @@ class UserServiceTest {
     UserPutVerifyRequest req = new UserPutVerifyRequest();
     req.setInputCode("123456");
 
-    String callerEmail = "caller@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail))
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId))
         .thenReturn(Optional.of(user));
 
-    assertThatThrownBy(() -> userService.verifyOtp(callerEmail, req))
+    assertThatThrownBy(() -> userService.verifyOtp(callerId, req))
         .isInstanceOf(ValidationCodeExpiredException.class);
 
     verify(userRepository, never()).save(any());
@@ -651,11 +640,11 @@ class UserServiceTest {
     UserPutVerifyRequest req = new UserPutVerifyRequest();
     req.setInputCode("000000");
 
-    String callerEmail = "caller@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail))
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId))
         .thenReturn(Optional.of(user));
 
-    assertThatThrownBy(() -> userService.verifyOtp(callerEmail, req))
+    assertThatThrownBy(() -> userService.verifyOtp(callerId, req))
         .isInstanceOf(VerificationCodeException.class);
 
     verify(userRepository, never()).save(any());
@@ -670,8 +659,8 @@ class UserServiceTest {
     user.setEmail("caller@example.com");
     user.setLastName("dummy");
 
-    String callerEmail = "caller@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail))
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId))
         .thenReturn(Optional.of(user));
 
     UserService spyService = spy(userService);
@@ -682,7 +671,7 @@ class UserServiceTest {
     doReturn(otp).when(spyService).generateOtp(any());
     doNothing().when(spyService).sendOtp(anyString(), anyString(), anyString(), anyInt());
 
-    spyService.resendOtp(callerEmail);
+    spyService.resendOtp(callerId);
 
     assertThat(user.getOtpSecret()).isEqualTo(otp.hash());
     assertThat(user.getOtpExpiresAt()).isEqualTo(otp.expiresAt());
@@ -691,12 +680,12 @@ class UserServiceTest {
 
   @Test
   void resendOtp_throwsAccessDenied_whenUserNotFoundOrAlreadyVerified() {
-    String callerEmail = "caller@example.com";
+    long callerId = 3L;
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail))
+    when(userRepository.findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> userService.resendOtp(callerEmail))
+    assertThatThrownBy(() -> userService.resendOtp(callerId))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -710,11 +699,11 @@ class UserServiceTest {
     user.setVerified(false);
     user.setOtpExpiresAt(Instant.now().plusSeconds(60));
 
-    String callerEmail = "caller@example.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail))
+    long callerId = 3L;
+    when(userRepository.findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId))
         .thenReturn(Optional.of(user));
 
-    assertThatThrownBy(() -> userService.resendOtp(callerEmail))
+    assertThatThrownBy(() -> userService.resendOtp(callerId))
         .isInstanceOf(ValidationCodeNotExpiredYetException.class);
 
     verify(userRepository, never()).save(any());
@@ -801,8 +790,7 @@ class UserServiceTest {
     user.setEmail(email);
     user.setUsername("kc-user-1");
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(CALLER_ID)).thenReturn(Optional.of(user));
 
     UserPutChangePasswordRequest req = new UserPutChangePasswordRequest();
     req.setCurrentPassword("CurrentPass#12345");
@@ -811,7 +799,7 @@ class UserServiceTest {
     when(keycloakApiHandler.getAccessTokenOrThrow(user.getUsername(), req.getCurrentPassword()))
         .thenReturn(new KeycloakWebToken());
 
-    userService.changePassword(email, req);
+    userService.changePassword(CALLER_ID, req);
 
     verify(keycloakApiHandler).getAccessTokenOrThrow(user.getUsername(), req.getCurrentPassword());
     verify(keycloakService).setPassword(user.getUsername(), req.getNewPassword());
@@ -821,14 +809,13 @@ class UserServiceTest {
   void changePassword_throwsNotFound_whenUserMissing() {
     String email = "missing@example.com";
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.empty());
+    when(userRepository.findByIdAndRemovedAtIsNull(CALLER_ID)).thenReturn(Optional.empty());
 
     UserPutChangePasswordRequest req = new UserPutChangePasswordRequest();
     req.setCurrentPassword("CurrentPass#12345");
     req.setNewPassword("StrongPass#12345");
 
-    assertThatThrownBy(() -> userService.changePassword(email, req))
+    assertThatThrownBy(() -> userService.changePassword(CALLER_ID, req))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(USER_EMAIL_NOT_FOUND_ERROR);
 
@@ -844,8 +831,7 @@ class UserServiceTest {
     user.setEmail(email);
     user.setUsername("kc-user-1");
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(CALLER_ID)).thenReturn(Optional.of(user));
 
     UserPutChangePasswordRequest req = new UserPutChangePasswordRequest();
     req.setCurrentPassword("WrongPass#12345");
@@ -855,7 +841,7 @@ class UserServiceTest {
         .when(keycloakApiHandler)
         .getAccessTokenOrThrow(user.getUsername(), req.getCurrentPassword());
 
-    assertThatThrownBy(() -> userService.changePassword(email, req))
+    assertThatThrownBy(() -> userService.changePassword(CALLER_ID, req))
         .isInstanceOf(BadRequestException.class)
         .hasMessageContaining(USER_WRONG_PASSWORD_ERROR);
 
@@ -871,8 +857,7 @@ class UserServiceTest {
     user.setEmail(email);
     user.setUsername("kc-user-1");
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(CALLER_ID)).thenReturn(Optional.of(user));
 
     UserPutChangePasswordRequest req = new UserPutChangePasswordRequest();
     req.setCurrentPassword("CurrentPass#12345");
@@ -882,7 +867,7 @@ class UserServiceTest {
         .when(keycloakService)
         .setPassword(user.getUsername(), req.getNewPassword());
 
-    assertThatThrownBy(() -> userService.changePassword(email, req))
+    assertThatThrownBy(() -> userService.changePassword(CALLER_ID, req))
         .isInstanceOf(RuntimeException.class)
         .hasMessageContaining("Keycloak down");
   }
@@ -900,8 +885,10 @@ class UserServiceTest {
     when(userRepository.findByKeycloakIdAndRemovedAtIsNull(KEYCLOAK_ID))
         .thenReturn(Optional.of(existing));
 
-    userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", "newname", "John", "Doe");
+    Long userId =
+        userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", "newname", "John", "Doe");
 
+    assertThat(userId).isEqualTo(7L);
     ArgumentCaptor<User> savedCaptor = ArgumentCaptor.forClass(User.class);
     verify(userRepository).save(savedCaptor.capture());
     User saved = savedCaptor.getValue();
@@ -911,7 +898,7 @@ class UserServiceTest {
     assertThat(saved.getUsername()).isEqualTo("newname");
     assertThat(saved.getFirstName()).isEqualTo("Old");
     verify(userRepository, never()).findOldestWithoutKeycloakIdByUsername(anyString());
-    verify(keycloakService).assignUserRole("newname", "user");
+    verify(keycloakService).assignUserRole(KEYCLOAK_ID, "user");
     verify(vsumInvitationService, never()).applyPendingInvitations(any());
   }
 
@@ -927,8 +914,10 @@ class UserServiceTest {
     when(userRepository.findOldestWithoutKeycloakIdByUsername("john"))
         .thenReturn(Optional.of(existing));
 
-    userService.syncWithKeycloak(KEYCLOAK_ID, "john@example.com", "john", "John", "Doe");
+    Long userId =
+        userService.syncWithKeycloak(KEYCLOAK_ID, "john@example.com", "john", "John", "Doe");
 
+    assertThat(userId).isEqualTo(3L);
     ArgumentCaptor<User> savedCaptor = ArgumentCaptor.forClass(User.class);
     verify(userRepository).save(savedCaptor.capture());
     assertThat(savedCaptor.getValue().getId()).isEqualTo(3L);
@@ -1000,6 +989,22 @@ class UserServiceTest {
   }
 
   @Test
+  void syncWithKeycloak_returnsTheIdThatSavingGaveTheNewUser() {
+    when(userRepository.save(any(User.class)))
+        .thenAnswer(
+            invocation -> {
+              User user = invocation.getArgument(0);
+              user.setId(11L); // as persisting a new entity does
+              return user;
+            });
+
+    Long userId =
+        userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", "newuser", "John", "Doe");
+
+    assertThat(userId).isEqualTo(11L);
+  }
+
+  @Test
   void syncWithKeycloak_throwsIllegalArgumentException_whenKeycloakIdNull() {
     assertThatThrownBy(
             () -> userService.syncWithKeycloak(null, "john@example.com", "john", "John", "Doe"))
@@ -1042,7 +1047,7 @@ class UserServiceTest {
     assertThat(savedUser.getVerified()).isTrue();
     assertThat(savedUser.getRoleType()).isEqualTo(RoleType.USER);
 
-    verify(keycloakService).assignUserRole(username, RoleType.USER.getName());
+    verify(keycloakService).assignUserRole(KEYCLOAK_ID, RoleType.USER.getName());
   }
 
   @Test
@@ -1074,7 +1079,7 @@ class UserServiceTest {
     assertThat(savedUser.getLastName()).isEqualTo("Name");
     assertThat(savedUser.getVerified()).isTrue();
 
-    verify(keycloakService).assignUserRole(username, RoleType.USER.getName());
+    verify(keycloakService).assignUserRole(KEYCLOAK_ID, RoleType.USER.getName());
   }
 
   @Test
@@ -1112,7 +1117,7 @@ class UserServiceTest {
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", username, "John", "Doe");
 
-    verify(keycloakService).assignUserRole(username, "user");
+    verify(keycloakService).assignUserRole(KEYCLOAK_ID, "user");
   }
 
   @Test
@@ -1131,7 +1136,7 @@ class UserServiceTest {
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", username, "John", "Doe");
 
-    verify(keycloakService).assignUserRole(username, "user");
+    verify(keycloakService).assignUserRole(KEYCLOAK_ID, "user");
   }
 
   @Test
@@ -1243,7 +1248,7 @@ class UserServiceTest {
     userService.syncWithKeycloak(KEYCLOAK_ID, "newemail@example.com", username, "John", "Doe");
 
     verify(userRepository).findOldestWithoutKeycloakIdByUsername(username);
-    verify(keycloakService).assignUserRole(username, "user");
+    verify(keycloakService).assignUserRole(KEYCLOAK_ID, "user");
   }
 
   @Test
@@ -1298,7 +1303,7 @@ class UserServiceTest {
         .thenReturn(Optional.empty());
     doThrow(new RuntimeException("Keycloak service down"))
         .when(keycloakService)
-        .assignUserRole(username, "user");
+        .assignUserRole(KEYCLOAK_ID, "user");
 
     assertThatThrownBy(
             () ->
@@ -1369,8 +1374,7 @@ class UserServiceTest {
     user.setId(7L);
     user.setEmail(email);
     user.setUsername("kc-user-1");
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(CALLER_ID)).thenReturn(Optional.of(user));
     UserPutChangePasswordRequest req = new UserPutChangePasswordRequest();
     req.setCurrentPassword("CurrentPass#12345");
     req.setNewPassword("StrongPass#12345");
@@ -1381,7 +1385,7 @@ class UserServiceTest {
     List<ILoggingEvent> events =
         logsOf(
             () ->
-                assertThatThrownBy(() -> userService.changePassword(email, req))
+                assertThatThrownBy(() -> userService.changePassword(CALLER_ID, req))
                     .isInstanceOf(BadRequestException.class));
 
     assertThat(events).extracting(ILoggingEvent::getLevel).containsExactly(Level.ERROR);

@@ -15,14 +15,16 @@ import org.springframework.boot.autoconfigure.transaction.TransactionAutoConfigu
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import tools.vitruv.methodologist.user.RoleType;
 import tools.vitruv.methodologist.user.model.User;
 
 /**
  * Finds users through JPA in an in-memory H2 database, to check the queries that match the user of
- * a token: by Keycloak's ID, and by username for a row that has no Keycloak ID yet. The context
- * contains only the data source, JPA and {@link UserRepository}.
+ * a token: by Keycloak's ID, and by username for a row that has no Keycloak ID yet; and the user
+ * searches, which leave out the caller. The context contains only the data source, JPA and {@link
+ * UserRepository}.
  */
 @SpringBootTest(
     classes = UserRepositoryTest.JpaTestApplication.class,
@@ -84,6 +86,31 @@ class UserRepositoryTest {
     assertThat(userRepository.existsByKeycloakIdAndRemovedAtIsNull(KEYCLOAK_ID)).isTrue();
     assertThat(userRepository.existsByKeycloakIdAndRemovedAtIsNull("removed-id")).isFalse();
     assertThat(userRepository.existsByKeycloakIdAndRemovedAtIsNull("another-id")).isFalse();
+  }
+
+  @Test
+  void findAllExcludingCaller_leavesOutTheCallersRow_butNotAnotherUserWithTheSameEmail() {
+    User caller = userRepository.save(user("alice", KEYCLOAK_ID, null));
+    User sameEmail = userRepository.save(user("Alice", null, null));
+    User other = userRepository.save(user("bob", null, null));
+
+    assertThat(
+            userRepository.findAllExcludingCallerOrderByName(caller.getId(), PageRequest.of(0, 10)))
+        .extracting(User::getId)
+        .containsExactlyInAnyOrder(sameEmail.getId(), other.getId());
+  }
+
+  @Test
+  void searchExcludingCaller_leavesOutTheCallersRow_butNotAnotherUserWithTheSameEmail() {
+    User caller = userRepository.save(user("alice", KEYCLOAK_ID, null));
+    User sameEmail = userRepository.save(user("Alice", null, null));
+    userRepository.save(user("bob", null, null));
+
+    assertThat(
+            userRepository.searchByNameOrEmailExcludingCaller(
+                caller.getId(), "ALICE@", PageRequest.of(0, 10)))
+        .extracting(User::getId)
+        .containsExactly(sameEmail.getId());
   }
 
   private static User user(String username, String keycloakId, Instant removedAt) {

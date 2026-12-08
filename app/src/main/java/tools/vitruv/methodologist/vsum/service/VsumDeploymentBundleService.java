@@ -82,23 +82,23 @@ public class VsumDeploymentBundleService {
    * is required. Launcher scripts are stored with the POSIX executable bit set so that they can be
    * started directly after extraction on macOS and Linux.
    *
-   * <p>Access to the VSUM is validated by {@link VsumBuildService#buildAndWait(String, Long)},
-   * whose exceptions are propagated unchanged.
+   * <p>Access to the VSUM is validated by {@link VsumBuildService#buildAndWait(Long, Long)}, whose
+   * exceptions are propagated unchanged.
    *
-   * @param callerEmail email address of the requesting user
+   * @param callerId ID of the requesting user
    * @param id the VSUM identifier
    * @return the deployment bundle as ZIP bytes
    * @throws org.springframework.security.access.AccessDeniedException if the user is not authorized
    *     for this VSUM
    * @throws BuildArtifactCreationException if the archive cannot be assembled
    */
-  public byte[] createDeploymentBundle(String callerEmail, Long id) {
-    return createDeploymentBundle(vsumBuildService.buildAndWait(callerEmail, id));
+  public byte[] createDeploymentBundle(Long callerId, Long id) {
+    return createDeploymentBundle(vsumBuildService.buildAndWait(callerId, id));
   }
 
   /**
    * Packages an already built fat JAR together with the {@code deployment} resource package into
-   * the deployment bundle, see {@link #createDeploymentBundle(String, Long)}.
+   * the deployment bundle, see {@link #createDeploymentBundle(Long, Long)}.
    *
    * @param jar the built fat JAR bytes
    * @return the deployment bundle as ZIP bytes

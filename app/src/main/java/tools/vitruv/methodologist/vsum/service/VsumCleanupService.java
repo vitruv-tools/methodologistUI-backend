@@ -19,7 +19,7 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
  * Service that permanently deletes VSUMs together with all data that belongs to them.
  *
  * <p>VSUMs moved to the trash are deleted by a scheduled job once they have been there for 30 days.
- * {@link VsumService#deletePermanently(String, Long)} uses the same cleanup when an owner empties a
+ * {@link VsumService#deletePermanently(Long, Long)} uses the same cleanup when an owner empties a
  * VSUM from the trash right away.
  */
 @Slf4j

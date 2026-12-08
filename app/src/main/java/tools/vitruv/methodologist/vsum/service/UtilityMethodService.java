@@ -73,13 +73,13 @@ public class UtilityMethodService {
    * Returns all utility methods of the given VSUM, each with its generated Java method or its
    * problems.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @return the utility methods, ordered by name
    */
   @Transactional(readOnly = true)
-  public List<UtilityMethodResponse> findAll(String callerEmail, Long vsumId) {
-    findAccessibleVsum(callerEmail, vsumId);
+  public List<UtilityMethodResponse> findAll(Long callerId, Long vsumId) {
+    findAccessibleVsum(callerId, vsumId);
     List<UtilityMethod> utilityMethods = utilityMethodRepository.findByVsumIdOrderByNameAsc(vsumId);
     UtilityMethodClassGenerator.Result result =
         compile(definitions(utilityMethods), projectEcores(vsumId));
@@ -89,7 +89,7 @@ public class UtilityMethodService {
   /**
    * Creates a utility method after checking that its name is free and that it compiles to Java.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param request the utility method
    * @return the created utility method
@@ -97,9 +97,8 @@ public class UtilityMethodService {
    *     compiled
    */
   @Transactional
-  public UtilityMethodResponse create(
-      String callerEmail, Long vsumId, UtilityMethodRequest request) {
-    Vsum vsum = findEditableVsum(callerEmail, vsumId);
+  public UtilityMethodResponse create(Long callerId, Long vsumId, UtilityMethodRequest request) {
+    Vsum vsum = findEditableVsum(callerId, vsumId);
     List<UtilityMethod> existing = utilityMethodRepository.findByVsumIdOrderByNameAsc(vsumId);
     UtilityMethodDefinition definition = toDefinition(request);
     UtilityMethodClassGenerator.Result result =
@@ -114,7 +113,7 @@ public class UtilityMethodService {
    * Updates a utility method after checking that its name is free, that it compiles to Java and
    * that the utility methods calling it still do.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param utilityMethodId the utility method ID
    * @param request the new utility method definition
@@ -123,8 +122,8 @@ public class UtilityMethodService {
    */
   @Transactional
   public UtilityMethodResponse update(
-      String callerEmail, Long vsumId, Long utilityMethodId, UtilityMethodRequest request) {
-    findEditableVsum(callerEmail, vsumId);
+      Long callerId, Long vsumId, Long utilityMethodId, UtilityMethodRequest request) {
+    findEditableVsum(callerId, vsumId);
     UtilityMethod utilityMethod = findUtilityMethod(utilityMethodId, vsumId);
     List<UtilityMethod> existing = utilityMethodRepository.findByVsumIdOrderByNameAsc(vsumId);
     UtilityMethodDefinition definition = toDefinition(request);
@@ -138,14 +137,14 @@ public class UtilityMethodService {
   /**
    * Deletes a utility method, which removes its method from the generated Java class.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param utilityMethodId the utility method ID
    * @throws UtilityMethodValidationException if other utility methods still call the utility method
    */
   @Transactional
-  public void delete(String callerEmail, Long vsumId, Long utilityMethodId) {
-    findEditableVsum(callerEmail, vsumId);
+  public void delete(Long callerId, Long vsumId, Long utilityMethodId) {
+    findEditableVsum(callerId, vsumId);
     UtilityMethod utilityMethod = findUtilityMethod(utilityMethodId, vsumId);
     List<UtilityMethod> existing = utilityMethodRepository.findByVsumIdOrderByNameAsc(vsumId);
     List<FileStorage> ecores = projectEcores(vsumId);
@@ -169,7 +168,7 @@ public class UtilityMethodService {
    * Compiles an unsaved utility method without storing it, for live feedback in the editor. Viewers
    * may not submit code to compile, so this requires write access.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param utilityMethodId the ID of the utility method being edited, or {@code null} for a new
    *     utility method
@@ -178,8 +177,8 @@ public class UtilityMethodService {
    */
   @Transactional(readOnly = true)
   public UtilityMethodPreviewResponse preview(
-      String callerEmail, Long vsumId, Long utilityMethodId, UtilityMethodRequest request) {
-    findEditableVsum(callerEmail, vsumId);
+      Long callerId, Long vsumId, Long utilityMethodId, UtilityMethodRequest request) {
+    findEditableVsum(callerId, vsumId);
     List<UtilityMethod> existing = utilityMethodRepository.findByVsumIdOrderByNameAsc(vsumId);
     UtilityMethodDefinition definition = toDefinition(request);
     List<UtilityMethodProblemResponse> problems = new ArrayList<>();
@@ -212,7 +211,7 @@ public class UtilityMethodService {
   /**
    * Checks whether a name can be used for a utility method.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param name the name
    * @param utilityMethodId the ID of the utility method being renamed, or {@code null} for a new
@@ -221,8 +220,8 @@ public class UtilityMethodService {
    */
   @Transactional(readOnly = true)
   public UtilityMethodNameAvailabilityResponse checkName(
-      String callerEmail, Long vsumId, String name, Long utilityMethodId) {
-    findAccessibleVsum(callerEmail, vsumId);
+      Long callerId, Long vsumId, String name, Long utilityMethodId) {
+    findAccessibleVsum(callerId, vsumId);
     String problem =
         nameProblem(
             name, utilityMethodId, utilityMethodRepository.findByVsumIdOrderByNameAsc(vsumId));
@@ -232,13 +231,13 @@ public class UtilityMethodService {
   /**
    * Returns the Java utility class generated from all utility methods of the VSUM.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @return the class source and the problems of utility methods that are left out
    */
   @Transactional(readOnly = true)
-  public UtilityMethodClassResponse generatedClass(String callerEmail, Long vsumId) {
-    findAccessibleVsum(callerEmail, vsumId);
+  public UtilityMethodClassResponse generatedClass(Long callerId, Long vsumId) {
+    findAccessibleVsum(callerId, vsumId);
     UtilityMethodClassGenerator.Result result =
         compile(
             definitions(utilityMethodRepository.findByVsumIdOrderByNameAsc(vsumId)),
@@ -253,13 +252,13 @@ public class UtilityMethodService {
   /**
    * Returns the metamodel types utility methods of the VSUM can use, for type pickers and imports.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @return the classes, enumerations and data types of the VSUM's metamodels
    */
   @Transactional(readOnly = true)
-  public List<UtilityMethodTypeResponse> availableTypes(String callerEmail, Long vsumId) {
-    findAccessibleVsum(callerEmail, vsumId);
+  public List<UtilityMethodTypeResponse> availableTypes(Long callerId, Long vsumId) {
+    findAccessibleVsum(callerId, vsumId);
     return EcoreTypeIndex.of(ecoreFiles(projectEcores(vsumId))).allClassifiers().stream()
         .map(this::toTypeResponse)
         .toList();
@@ -558,23 +557,22 @@ public class UtilityMethodService {
 
   // ── access ───────────────────────────────────────────────────────────────
 
-  private Vsum findAccessibleVsum(String callerEmail, Long vsumId) {
-    return findMember(callerEmail, vsumId).getVsum();
+  private Vsum findAccessibleVsum(Long callerId, Long vsumId) {
+    return findMember(callerId, vsumId).getVsum();
   }
 
   /** Like {@link #findAccessibleVsum}, but also rejects read-only members. */
-  private Vsum findEditableVsum(String callerEmail, Long vsumId) {
-    VsumUser member = findMember(callerEmail, vsumId);
+  private Vsum findEditableVsum(Long callerId, Long vsumId) {
+    VsumUser member = findMember(callerId, vsumId);
     if (!member.getRole().canWrite()) {
       throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
     }
     return member.getVsum();
   }
 
-  private VsumUser findMember(String callerEmail, Long vsumId) {
+  private VsumUser findMember(Long callerId, Long vsumId) {
     return vsumUserRepository
-        .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-            vsumId, callerEmail)
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, callerId)
         .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
   }
 

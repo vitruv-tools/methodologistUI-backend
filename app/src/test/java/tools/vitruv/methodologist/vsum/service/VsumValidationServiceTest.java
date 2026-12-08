@@ -49,7 +49,7 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 class VsumValidationServiceTest {
 
   private static final Long VSUM_ID = 7L;
-  private static final String EMAIL = "member@example.com";
+  private static final Long CALLER_ID = 1L;
   private static final long WAIT_MILLIS = 5_000;
   private static final BuildProblem PROBLEM =
       new BuildProblem("REACTIONS", "r.reactions", 21L, 3, 1, "broken", null, null, null);
@@ -343,7 +343,7 @@ class VsumValidationServiceTest {
     for (VsumRole role : List.of(VsumRole.OWNER, VsumRole.MEMBER)) {
       givenMember(role);
 
-      VsumValidationResponse response = service.findLatestResult(EMAIL, VSUM_ID).orElseThrow();
+      VsumValidationResponse response = service.findLatestResult(CALLER_ID, VSUM_ID).orElseThrow();
 
       assertThat(response.isValid()).isFalse();
       assertThat(response.getProblems()).containsExactly(PROBLEM);
@@ -355,7 +355,7 @@ class VsumValidationServiceTest {
   void findLatestResult_isEmpty_whenNothingWasValidatedYet() {
     givenMember(VsumRole.MEMBER);
 
-    assertThat(service.findLatestResult(EMAIL, VSUM_ID)).isEmpty();
+    assertThat(service.findLatestResult(CALLER_ID, VSUM_ID)).isEmpty();
   }
 
   @Test
@@ -367,27 +367,25 @@ class VsumValidationServiceTest {
     awaitResult(r -> true);
     givenMember(VsumRole.VIEWER);
 
-    assertThatThrownBy(() -> service.findLatestResult(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.findLatestResult(CALLER_ID, VSUM_ID))
         .isInstanceOf(AccessDeniedException.class);
   }
 
   @Test
   void findLatestResult_deniesNonMembers() {
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                VSUM_ID, EMAIL))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            VSUM_ID, CALLER_ID))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.findLatestResult(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.findLatestResult(CALLER_ID, VSUM_ID))
         .isInstanceOf(AccessDeniedException.class);
     verify(vsumRepository, never()).findByIdAndRemovedAtIsNull(any());
   }
 
   private void givenMember(VsumRole role) {
     VsumUser vsumUser = VsumUser.builder().vsum(vsum).role(role).build();
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                VSUM_ID, EMAIL))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            VSUM_ID, CALLER_ID))
         .thenReturn(Optional.of(vsumUser));
   }
 

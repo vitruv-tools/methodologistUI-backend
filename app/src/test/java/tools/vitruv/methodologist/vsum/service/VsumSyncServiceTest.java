@@ -150,8 +150,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     MetaModel a = clonedMetaModel(10L, 100L);
     MetaModel b = clonedMetaModel(20L, 200L);
@@ -185,8 +185,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
     when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
@@ -198,9 +198,9 @@ class VsumSyncServiceTest {
     service.applySyncChanges(vsum, owner, put, () -> {}, ReactionFileAccess.UPLOADED_BY_EDITORS);
 
     verify(metaModelRelationService)
-        .create(email, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_EDITORS);
+        .create(ownerId, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_EDITORS);
     verify(fineGranularMetaModelRelationService)
-        .update(eq(email), any(), any(), eq(ReactionFileAccess.UPLOADED_BY_EDITORS));
+        .update(eq(ownerId), any(), any(), eq(ReactionFileAccess.UPLOADED_BY_EDITORS));
   }
 
   @Test
@@ -210,8 +210,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
     when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
@@ -223,7 +223,7 @@ class VsumSyncServiceTest {
     service.applySyncChanges(vsum, owner, put, true);
 
     verify(metaModelRelationService)
-        .create(email, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_CALLER);
+        .create(ownerId, vsum, List.of(req), ReactionFileAccess.UPLOADED_BY_CALLER);
     verify(vsumHistoryService).create(vsum, owner);
     verify(vsumRepository).save(vsum);
   }
@@ -235,8 +235,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     MetaModel mm10 = clonedMetaModel(1000L, 10L);
     MetaModel mm20 = clonedMetaModel(2000L, 20L);
@@ -267,8 +267,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     MetaModel mm11 = clonedMetaModel(1011L, 11L);
     MetaModel mm12 = clonedMetaModel(1012L, 12L);
@@ -293,9 +293,9 @@ class VsumSyncServiceTest {
     vsum.setId(5L);
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
-    String email = "u@ex.com";
+    Long ownerId = 1L;
     User owner = new User();
-    owner.setEmail(email);
+    owner.setId(ownerId);
 
     MetaModel m41 = clonedMetaModel(1041L, 41L);
     MetaModel m42 = clonedMetaModel(1042L, 42L);
@@ -324,7 +324,7 @@ class VsumSyncServiceTest {
     verify(vsumMetaModelService).create(vsum, Set.of(43L));
     verify(metaModelRelationService).delete(List.of(r30And40));
     verify(metaModelRelationService)
-        .create(email, vsum, List.of(addRelationReq), ReactionFileAccess.UPLOADED_BY_CALLER);
+        .create(ownerId, vsum, List.of(addRelationReq), ReactionFileAccess.UPLOADED_BY_CALLER);
     verify(vsumHistoryService).create(vsum, owner);
     verify(vsumRepository).save(vsum);
   }
@@ -390,8 +390,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     MetaModel m1 = clonedMetaModel(101L, 1L);
     MetaModel m2 = clonedMetaModel(102L, 2L);
@@ -426,8 +426,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     MetaModel s1 = clonedMetaModel(1L, 1L);
     MetaModel t2 = clonedMetaModel(2L, 2L);
@@ -447,11 +447,14 @@ class VsumSyncServiceTest {
     verify(metaModelRelationService, never()).delete(any());
     verify(metaModelRelationService, never()).create(any(), any(), any(), any());
     verify(metaModelRelationService)
-        .update(email, vsum, Map.of(updated, r12), ReactionFileAccess.UPLOADED_BY_CALLER);
+        .update(ownerId, vsum, Map.of(updated, r12), ReactionFileAccess.UPLOADED_BY_CALLER);
     verify(vsumHistoryService).create(vsum, owner);
     verify(fineGranularMetaModelRelationService)
         .update(
-            eq(email), eq(Map.of(updated, r12)), any(), eq(ReactionFileAccess.UPLOADED_BY_CALLER));
+            eq(ownerId),
+            eq(Map.of(updated, r12)),
+            any(),
+            eq(ReactionFileAccess.UPLOADED_BY_CALLER));
   }
 
   @Test
@@ -461,8 +464,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     MetaModel s1 = clonedMetaModel(1L, 1L);
     MetaModel t2 = clonedMetaModel(2L, 2L);
@@ -493,10 +496,13 @@ class VsumSyncServiceTest {
     service.applySyncChanges(vsum, owner, put, true);
 
     verify(metaModelRelationService)
-        .update(email, vsum, Map.of(updated, r12), ReactionFileAccess.UPLOADED_BY_CALLER);
+        .update(ownerId, vsum, Map.of(updated, r12), ReactionFileAccess.UPLOADED_BY_CALLER);
     verify(fineGranularMetaModelRelationService)
         .update(
-            eq(email), eq(Map.of(updated, r12)), any(), eq(ReactionFileAccess.UPLOADED_BY_CALLER));
+            eq(ownerId),
+            eq(Map.of(updated, r12)),
+            any(),
+            eq(ReactionFileAccess.UPLOADED_BY_CALLER));
     verify(vsumViewService).create(vsum, 90L, "Brake", null);
     verify(vsumHistoryService, times(1)).create(vsum, owner);
     verify(vsumRepository).save(vsum);
@@ -509,8 +515,8 @@ class VsumSyncServiceTest {
     vsum.setMetaModelRelations(new java.util.HashSet<>());
     vsum.setVsumMetaModels(new java.util.HashSet<>());
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     MetaModel mm10 = clonedMetaModel(1000L, 10L);
     MetaModel mm20 = clonedMetaModel(2000L, 20L);
@@ -545,8 +551,8 @@ class VsumSyncServiceTest {
     vsum.setVsumMetaModels(new java.util.HashSet<>());
 
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
     when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
@@ -585,8 +591,8 @@ class VsumSyncServiceTest {
     vsum.setVsumMetaModels(new java.util.HashSet<>());
 
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
     when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
@@ -627,8 +633,8 @@ class VsumSyncServiceTest {
     vsum.setVsumMetaModels(new java.util.HashSet<>());
 
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
     when(vsumMetaModelRepository.findAllByVsum(vsum))
@@ -681,8 +687,8 @@ class VsumSyncServiceTest {
     vsum.setVsumMetaModels(new java.util.HashSet<>());
 
     User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
+    Long ownerId = 1L;
+    owner.setId(ownerId);
 
     when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
     when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());

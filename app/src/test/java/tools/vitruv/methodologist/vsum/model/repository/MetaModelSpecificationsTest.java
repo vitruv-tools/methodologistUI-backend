@@ -44,7 +44,7 @@ class MetaModelSpecificationsTest {
     MetaModelFilterRequest request =
         MetaModelFilterRequest.builder().domain("  KIT ").ownedByUser(false).build();
 
-    MetaModelSpecifications.buildSpecification("u@ex.com", request).toPredicate(root, query, cb);
+    MetaModelSpecifications.buildSpecification(1L, request).toPredicate(root, query, cb);
 
     verify(cb).like(lowerDomain, "%kit%");
   }
@@ -53,7 +53,7 @@ class MetaModelSpecificationsTest {
   void buildSpecification_skipsDomainFilter_whenDomainIsNull() {
     MetaModelFilterRequest request = MetaModelFilterRequest.builder().ownedByUser(false).build();
 
-    MetaModelSpecifications.buildSpecification("u@ex.com", request).toPredicate(root, query, cb);
+    MetaModelSpecifications.buildSpecification(1L, request).toPredicate(root, query, cb);
 
     verify(cb, never()).like(any(), anyString());
   }

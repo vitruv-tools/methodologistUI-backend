@@ -81,8 +81,8 @@ public class VsumService {
   /**
    * Orders roles from the most to the least privileged: owner, member, viewer. The database does
    * not prevent a user from having several memberships in one VSUM, so {@link
-   * #findVsumWithDetails(String, Long)} and {@link #findMembersForService(Long)} both resolve such
-   * a user to the first of their roles in this order. The collaboration server compares the two
+   * #findVsumWithDetails(Long, Long)} and {@link #findMembersForService(Long)} both resolve such a
+   * user to the first of their roles in this order. The collaboration server compares the two
    * answers, so they must agree. The order is spelled out in {@link #privilegeRank(VsumRole)}
    * instead of being taken from the declaration order of {@link VsumRole}.
    */
@@ -116,11 +116,9 @@ public class VsumService {
    * @return the created Vsum entity
    */
   @Transactional
-  public Vsum create(String callerEmail, VsumPostRequest vsumPostRequest) {
+  public Vsum create(Long callerId, VsumPostRequest vsumPostRequest) {
     User user =
-        userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
-            .orElseThrow(UnauthorizedException::new);
+        userRepository.findByIdAndRemovedAtIsNull(callerId).orElseThrow(UnauthorizedException::new);
     Vsum vsum = vsumMapper.toVsum(vsumPostRequest);
     vsum.setUser(user);
     vsum = vsumRepository.save(vsum);
@@ -135,7 +133,7 @@ public class VsumService {
    * transactional. Throws {@link NotFoundException} if the VSUM does not exist, is removed, or does
    * not belong to the caller.
    *
-   * @param callerEmail the authenticated user's email; must own the VSUM
+   * @param callerId the ID of the authenticated user; must own the VSUM
    * @param id the identifier of the VSUM to update
    * @param vsumPutRequest the request containing updated VSUM fields
    * @return the updated {@link VsumResponse}
@@ -143,10 +141,10 @@ public class VsumService {
    *     unauthorized
    */
   @Transactional
-  public VsumResponse update(String callerEmail, Long id, VsumPutRequest vsumPutRequest) {
+  public VsumResponse update(Long callerId, Long id, VsumPutRequest vsumPutRequest) {
     Vsum vsum =
         vsumRepository
-            .findByIdAndUser_emailAndRemovedAtIsNull(id, callerEmail)
+            .findByIdAndUser_IdAndRemovedAtIsNull(id, callerId)
             .orElseThrow(() -> new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
     vsumMapper.updateByVsumPutRequest(vsumPutRequest, vsum);
     vsumRepository.save(vsum);
@@ -163,7 +161,7 @@ public class VsumService {
    * occur a history entry may be created. Publishes a {@link VsumChangedByUserEvent}, so the
    * collaboration server reloads the VSUM once the change is committed.
    *
-   * @param callerEmail the authenticated user's email; must be a member of the VSUM
+   * @param callerId the ID of the authenticated user; must be a member of the VSUM
    * @param id the identifier of the VSUM to update
    * @param vsumSyncChangesPutRequest DTO describing desired meta-model ids and relation
    *     definitions; may be {@code null}
@@ -171,12 +169,10 @@ public class VsumService {
    * @throws NotFoundException if the VSUM or the caller's membership is not found
    */
   @Transactional
-  public Vsum update(
-      String callerEmail, Long id, VsumSyncChangesPutRequest vsumSyncChangesPutRequest) {
+  public Vsum update(Long callerId, Long id, VsumSyncChangesPutRequest vsumSyncChangesPutRequest) {
     VsumUser vsumUser =
         vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                id, callerEmail)
+            .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(id, callerId)
             .orElseThrow(() -> new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
 
     if (vsumUser.getRole() == VsumRole.VIEWER) {
@@ -227,7 +223,7 @@ public class VsumService {
    * Updates the name of a meta model within a VSUM without changing the corresponding model-library
    * entry. If the name changes, a {@link VsumChangedByUserEvent} is published.
    *
-   * @param callerEmail the email of the VSUM member requesting the change
+   * @param callerId the ID of the VSUM member requesting the change
    * @param vsumId the VSUM containing the meta model
    * @param sourceMetaModelId the ID of the source meta model in the model library
    * @param name the new project-specific name
@@ -235,9 +231,8 @@ public class VsumService {
    * @throws AccessDeniedException if the caller is a VSUM viewer
    */
   @Transactional
-  public void updateMetaModelName(
-      String callerEmail, Long vsumId, Long sourceMetaModelId, String name) {
-    VsumUser vsumUser = findEditingVsumUser(callerEmail, vsumId);
+  public void updateMetaModelName(Long callerId, Long vsumId, Long sourceMetaModelId, String name) {
+    VsumUser vsumUser = findEditingVsumUser(callerId, vsumId);
     VsumMetaModel vsumMetaModel = findVsumMetaModel(vsumUser.getVsum(), sourceMetaModelId);
 
     if (Objects.equals(vsumMetaModel.getName(), name)) {
@@ -258,7 +253,7 @@ public class VsumService {
    * match. The model-library entry it was cloned from is not affected. If the content changes, a
    * {@link VsumChangedByUserEvent} is published.
    *
-   * @param callerEmail the email of the VSUM member requesting the change
+   * @param callerId the ID of the VSUM member requesting the change
    * @param vsumId the VSUM containing the meta model
    * @param sourceMetaModelId the ID of the source meta model in the model library
    * @param ecore the complete new Ecore content
@@ -269,8 +264,8 @@ public class VsumService {
    */
   @Transactional
   public void updateMetaModelEcore(
-      String callerEmail, Long vsumId, Long sourceMetaModelId, String ecore) {
-    VsumUser vsumUser = findEditingVsumUser(callerEmail, vsumId);
+      Long callerId, Long vsumId, Long sourceMetaModelId, String ecore) {
+    VsumUser vsumUser = findEditingVsumUser(callerId, vsumId);
     MetaModel projectMetaModel =
         findVsumMetaModel(vsumUser.getVsum(), sourceMetaModelId).getMetaModel();
     boolean changed =
@@ -299,11 +294,10 @@ public class VsumService {
         });
   }
 
-  private VsumUser findEditingVsumUser(String callerEmail, Long vsumId) {
+  private VsumUser findEditingVsumUser(Long callerId, Long vsumId) {
     VsumUser vsumUser =
         vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsumId, callerEmail)
+            .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, callerId)
             .orElseThrow(() -> new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
 
     if (vsumUser.getRole() == VsumRole.VIEWER) {
@@ -328,10 +322,10 @@ public class VsumService {
    *     is marked as removed
    */
   @Transactional
-  public VsumResponse findById(String callerEmail, Long id) {
+  public VsumResponse findById(Long callerId, Long id) {
     Vsum vsum =
         vsumRepository
-            .findByIdAndUser_emailAndRemovedAtIsNull(id, callerEmail)
+            .findByIdAndUser_IdAndRemovedAtIsNull(id, callerId)
             .orElseThrow(() -> new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
     return vsumMapper.toVsumResponse(vsum);
   }
@@ -346,10 +340,10 @@ public class VsumService {
    *     is marked as removed
    */
   @Transactional
-  public Vsum remove(String callerEmail, Long id) {
+  public Vsum remove(Long callerId, Long id) {
     Vsum vsum =
         vsumRepository
-            .findByIdAndUser_emailAndRemovedAtIsNull(id, callerEmail)
+            .findByIdAndUser_IdAndRemovedAtIsNull(id, callerId)
             .orElseThrow(() -> new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
     vsum.setRemovedAt(Instant.now());
     vsumRepository.save(vsum);
@@ -369,16 +363,16 @@ public class VsumService {
    * VSUM gets the most privileged of their roles, the same one {@link #findMembersForService(Long)}
    * lists for them.
    *
-   * @param callerEmail the authenticated user's email (owner of the VSUM)
+   * @param callerId the ID of the authenticated user (owner of the VSUM)
    * @param id the VSUM id to fetch
    * @return a response DTO with VSUM data, meta-models, views, and the caller's role and ID
    * @throws NotFoundException if no matching VSUM is found
    */
   @Transactional(readOnly = true)
-  public VsumMetaModelResponse findVsumWithDetails(String callerEmail, Long id) {
+  public VsumMetaModelResponse findVsumWithDetails(Long callerId, Long id) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
 
     Vsum vsum = findActiveVsum(id);
@@ -397,7 +391,7 @@ public class VsumService {
 
   /**
    * Returns the details of any VSUM, without a membership check. Used by the collaboration server's
-   * service account. The response is the same as for {@link #findVsumWithDetails(String, Long)},
+   * service account. The response is the same as for {@link #findVsumWithDetails(Long, Long)},
    * except that it has no role and no user ID, because the service account is not a member, and
    * that it also lists the removed meta models and relations, so they can be shown and restored.
    *
@@ -429,7 +423,7 @@ public class VsumService {
    * the backend told it that access was taken away. Users who removed their account are left out.
    *
    * <p>Every user is listed once. A user with several memberships in the VSUM gets the most
-   * privileged of their roles, the same one {@link #findVsumWithDetails(String, Long)} returns to
+   * privileged of their roles, the same one {@link #findVsumWithDetails(Long, Long)} returns to
    * them. The users keep the order in which their first membership was found.
    *
    * @param id the VSUM id
@@ -555,21 +549,21 @@ public class VsumService {
    * <p>If {@code name} is provided and not blank, only VSUMs whose names contain the substring
    * (case-insensitive) are returned. Otherwise, all active VSUMs for the user are fetched.
    *
-   * @param callerEmail the email of the user whose VSUMs to retrieve
+   * @param callerId the ID of the user whose VSUMs to retrieve
    * @param name optional substring to filter VSUM names (case-insensitive)
    * @param pageable pagination information
    * @return list of {@link VsumResponse} DTOs representing the user's active VSUMs
    */
   @Transactional(readOnly = true)
-  public List<VsumResponse> findAllByUser(String callerEmail, String name, Pageable pageable) {
+  public List<VsumResponse> findAllByUser(Long callerId, String name, Pageable pageable) {
     final boolean hasName = name != null && !name.isBlank();
 
     List<VsumUser> vsumUsers =
         hasName
             ? vsumUserRepository
-                .findAllByUser_EmailAndVsum_NameContainingIgnoreCaseAndVsum_RemovedAtIsNull(
-                    callerEmail, name, pageable)
-            : vsumUserRepository.findAllByUser_EmailAndVsum_RemovedAtIsNull(callerEmail, pageable);
+                .findAllByUser_IdAndVsum_NameContainingIgnoreCaseAndVsum_RemovedAtIsNull(
+                    callerId, name, pageable)
+            : vsumUserRepository.findAllByUser_IdAndVsum_RemovedAtIsNull(callerId, pageable);
 
     Map<Long, VsumUser> vsumUserMap =
         vsumUsers.stream()
@@ -590,17 +584,17 @@ public class VsumService {
    * Retrieves removed VSUMs associated with the specified user and maps them to response DTOs.
    *
    * <p>Returns VSUMs where the related {@code Vsum.removedAt} is not {@code null}. Results are
-   * fetched via {@code vsumUserRepository.findAllByUser_EmailAndVsum_RemovedAtIsNotNull(...)} and
+   * fetched via {@code vsumUserRepository.findAllByUser_IdAndVsum_RemovedAtIsNotNull(...)} and
    * mapped to {@link VsumResponse} instances using {@code vsumMapper}.
    *
-   * @param callerEmail the email of the user whose removed VSUMs should be retrieved
+   * @param callerId the ID of the user whose removed VSUMs should be retrieved
    * @param pageable pagination information
    * @return a list of {@link VsumResponse} DTOs for the user's removed VSUMs
    */
   @Transactional(readOnly = true)
-  public List<VsumResponse> findAllRemoved(String callerEmail, Pageable pageable) {
+  public List<VsumResponse> findAllRemoved(Long callerId, Pageable pageable) {
     List<VsumUser> vsumUsers =
-        vsumUserRepository.findAllByUser_EmailAndVsum_RemovedAtIsNotNull(callerEmail, pageable);
+        vsumUserRepository.findAllByUser_IdAndVsum_RemovedAtIsNotNull(callerId, pageable);
 
     return vsumUsers.stream().map(VsumUser::getVsum).map(vsumMapper::toVsumResponse).toList();
   }
@@ -615,16 +609,16 @@ public class VsumService {
    * cannot be undone. Publishes a {@link VsumRemovedEvent}, in case the collaboration server still
    * has the project open, e.g. because the notification of the move to the trash failed.
    *
-   * @param callerEmail the email of the authenticated user; must own the VSUM
+   * @param callerId the ID of the authenticated user; must own the VSUM
    * @param id the identifier of the VSUM to delete permanently
    * @throws NotFoundException if the VSUM does not exist, is not in the trash, or is not owned by
    *     the caller
    */
   @Transactional
-  public void deletePermanently(String callerEmail, Long id) {
+  public void deletePermanently(Long callerId, Long id) {
     Vsum vsum =
         vsumRepository
-            .findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(id, callerEmail)
+            .findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(id, callerId)
             .orElseThrow(() -> new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
 
     vsumCleanupService.deleteProjectData(vsum);
@@ -635,16 +629,16 @@ public class VsumService {
    * Restores a previously removed {@link Vsum} owned by the active user by clearing its removal
    * timestamp.
    *
-   * @param callerEmail the email of the authenticated user requesting recovery
+   * @param callerId the ID of the authenticated user requesting recovery
    * @param id the identifier of the removed {@link Vsum} to recover
    * @throws tools.vitruv.methodologist.exception.NotFoundException if no matching removed VSUM is
    *     found
    */
   @Transactional
-  public void recovery(String callerEmail, Long id) {
+  public void recovery(Long callerId, Long id) {
     Vsum vsum =
         vsumRepository
-            .findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(id, callerEmail)
+            .findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(id, callerId)
             .orElseThrow(() -> new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
 
     vsum.setRemovedAt(null);
@@ -659,7 +653,7 @@ public class VsumService {
    * input files is reused, otherwise a new one is started and this call waits for it. Access is
    * restricted to members of the VSUM.
    *
-   * @param callerEmail email address of the requesting user
+   * @param callerId ID of the requesting user
    * @param id the VSUM identifier
    * @return the generated fat JAR bytes
    * @throws AccessDeniedException if the user is not authorized for this VSUM
@@ -669,22 +663,22 @@ public class VsumService {
    * @throws tools.vitruv.methodologist.exception.VsumBuildingException if the build does not finish
    *     within the configured wait timeout or the build queue is full
    */
-  public byte[] getJarfat(String callerEmail, Long id) {
-    return vsumBuildService.buildAndWait(callerEmail, id);
+  public byte[] getJarfat(Long callerId, Long id) {
+    return vsumBuildService.buildAndWait(callerId, id);
   }
 
   /**
    * Builds the VSUM and reports the constraint rule sets it contains.
    *
-   * @param callerEmail email address of the requesting user
+   * @param callerId ID of the requesting user
    * @param id the VSUM identifier
    * @return the constraint rule sets built into the VSUM, without rule sets if they changed during
    *     the build
    * @throws tools.vitruv.methodologist.exception.SetupServiceException if the build fails, e.g.
    *     because a constraint refers to an unknown metamodel
    */
-  public VsumBuildCheckResponse checkBuild(String callerEmail, Long id) {
+  public VsumBuildCheckResponse checkBuild(Long callerId, Long id) {
     return new VsumBuildCheckResponse(
-        vsumBuildService.buildAndFindConstraintRuleSets(callerEmail, id).orElse(null));
+        vsumBuildService.buildAndFindConstraintRuleSets(callerId, id).orElse(null));
   }
 }

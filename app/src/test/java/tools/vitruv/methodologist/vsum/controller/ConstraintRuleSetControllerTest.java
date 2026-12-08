@@ -27,10 +27,11 @@ import tools.vitruv.methodologist.vsum.service.ConstraintRuleSetService;
 @ExtendWith(MockitoExtension.class)
 class ConstraintRuleSetControllerTest {
 
+  private static final Long CALLER_ID = 1L;
+
   @InjectMocks ConstraintRuleSetController controller;
   @Mock ConstraintRuleSetService service;
   @Mock KeycloakAuthentication authentication;
-  @Mock KeycloakAuthentication.ParsedToken parsedToken;
 
   private RuleSetResponse sampleResponse;
 
@@ -48,17 +49,16 @@ class ConstraintRuleSetControllerTest {
             Instant.now());
   }
 
-  private void stubEmail() {
-    when(authentication.getParsedToken()).thenReturn(parsedToken);
-    when(parsedToken.getEmail()).thenReturn("test@example.com");
+  private void stubCallerId() {
+    when(authentication.getUserId()).thenReturn(CALLER_ID);
   }
 
   // ── GET /vsums/{vsumId}/rule-sets ─────────────────────────────────────
 
   @Test
   void getAll_returnsOkWithList() {
-    stubEmail();
-    when(service.findAll("test@example.com", 10L)).thenReturn(List.of(sampleResponse));
+    stubCallerId();
+    when(service.findAll(CALLER_ID, 10L)).thenReturn(List.of(sampleResponse));
 
     ResponseEntity<List<RuleSetResponse>> response = controller.getAll(authentication, 10L);
 
@@ -69,8 +69,8 @@ class ConstraintRuleSetControllerTest {
 
   @Test
   void getAll_returnsEmptyList() {
-    stubEmail();
-    when(service.findAll("test@example.com", 10L)).thenReturn(List.of());
+    stubCallerId();
+    when(service.findAll(CALLER_ID, 10L)).thenReturn(List.of());
 
     ResponseEntity<List<RuleSetResponse>> response = controller.getAll(authentication, 10L);
 
@@ -79,23 +79,23 @@ class ConstraintRuleSetControllerTest {
   }
 
   @Test
-  void getAll_passesEmailFromAuthentication() {
-    stubEmail();
-    when(service.findAll("test@example.com", 10L)).thenReturn(List.of(sampleResponse));
+  void getAll_passesCallerIdFromAuthentication() {
+    stubCallerId();
+    when(service.findAll(CALLER_ID, 10L)).thenReturn(List.of(sampleResponse));
 
     controller.getAll(authentication, 10L);
 
-    verify(service).findAll("test@example.com", 10L);
+    verify(service).findAll(CALLER_ID, 10L);
   }
 
   // ── POST /vsums/{vsumId}/rule-sets ────────────────────────────────────
 
   @Test
   void create_returnsCreatedWithBody() {
-    stubEmail();
+    stubCallerId();
     RuleSetPostRequest request =
         new RuleSetPostRequest("My Rules", "#3b82f6", "desc", "context X inv: true");
-    when(service.create("test@example.com", 10L, request)).thenReturn(sampleResponse);
+    when(service.create(CALLER_ID, 10L, request)).thenReturn(sampleResponse);
 
     ResponseEntity<RuleSetResponse> response = controller.create(authentication, 10L, request);
 
@@ -106,21 +106,21 @@ class ConstraintRuleSetControllerTest {
   }
 
   @Test
-  void create_passesEmailFromAuthentication() {
-    stubEmail();
+  void create_passesCallerIdFromAuthentication() {
+    stubCallerId();
     RuleSetPostRequest request = new RuleSetPostRequest("X", null, null, null);
-    when(service.create(eq("test@example.com"), eq(10L), any())).thenReturn(sampleResponse);
+    when(service.create(eq(CALLER_ID), eq(10L), any())).thenReturn(sampleResponse);
 
     controller.create(authentication, 10L, request);
 
-    verify(service).create("test@example.com", 10L, request);
+    verify(service).create(CALLER_ID, 10L, request);
   }
 
   // ── PUT /vsums/{vsumId}/rule-sets/{ruleSetId} ─────────────────────────
 
   @Test
   void update_returnsOkWithUpdatedBody() {
-    stubEmail();
+    stubCallerId();
     RuleSetPutRequest request =
         new RuleSetPutRequest("Updated", "#ff0000", "new desc", "context Y inv: 1=1");
     RuleSetResponse updated =
@@ -133,7 +133,7 @@ class ConstraintRuleSetControllerTest {
             "context Y inv: 1=1",
             Instant.now(),
             Instant.now());
-    when(service.update("test@example.com", 10L, 100L, request)).thenReturn(updated);
+    when(service.update(CALLER_ID, 10L, 100L, request)).thenReturn(updated);
 
     ResponseEntity<RuleSetResponse> response =
         controller.update(authentication, 10L, 100L, request);
@@ -144,20 +144,19 @@ class ConstraintRuleSetControllerTest {
   }
 
   @Test
-  void update_passesEmailFromAuthentication() {
-    stubEmail();
+  void update_passesCallerIdFromAuthentication() {
+    stubCallerId();
     RuleSetPutRequest request = new RuleSetPutRequest("X", null, null, null);
-    when(service.update(eq("test@example.com"), eq(10L), eq(100L), any()))
-        .thenReturn(sampleResponse);
+    when(service.update(eq(CALLER_ID), eq(10L), eq(100L), any())).thenReturn(sampleResponse);
 
     controller.update(authentication, 10L, 100L, request);
 
-    verify(service).update("test@example.com", 10L, 100L, request);
+    verify(service).update(CALLER_ID, 10L, 100L, request);
   }
 
   @Test
   void update_propagatesNotFoundException() {
-    stubEmail();
+    stubCallerId();
     RuleSetPutRequest request = new RuleSetPutRequest("X", null, null, null);
     when(service.update(any(), eq(10L), eq(999L), any()))
         .thenThrow(new NotFoundException("RuleSet"));
@@ -171,7 +170,7 @@ class ConstraintRuleSetControllerTest {
 
   @Test
   void delete_returnsNoContent() {
-    stubEmail();
+    stubCallerId();
 
     ResponseEntity<Void> response = controller.delete(authentication, 10L, 100L);
 
@@ -181,17 +180,17 @@ class ConstraintRuleSetControllerTest {
 
   @Test
   void delete_callsServiceWithCorrectIds() {
-    stubEmail();
+    stubCallerId();
 
     controller.delete(authentication, 10L, 100L);
 
-    verify(service).delete("test@example.com", 10L, 100L);
+    verify(service).delete(CALLER_ID, 10L, 100L);
   }
 
   @Test
   void delete_propagatesNotFoundException() {
-    stubEmail();
-    doThrow(new NotFoundException("RuleSet")).when(service).delete("test@example.com", 10L, 999L);
+    stubCallerId();
+    doThrow(new NotFoundException("RuleSet")).when(service).delete(CALLER_ID, 10L, 999L);
 
     org.assertj.core.api.Assertions.assertThatThrownBy(
             () -> controller.delete(authentication, 10L, 999L))

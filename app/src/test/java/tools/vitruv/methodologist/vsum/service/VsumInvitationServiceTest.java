@@ -25,6 +25,8 @@ import tools.vitruv.methodologist.exception.VsumInvitationAlreadyExistsException
 import tools.vitruv.methodologist.general.service.SmtpMailService;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
+import tools.vitruv.methodologist.user.service.KeycloakService;
+import tools.vitruv.methodologist.user.service.KeycloakService.KeycloakAccount;
 import tools.vitruv.methodologist.vsum.VsumInvitationStatus;
 import tools.vitruv.methodologist.vsum.VsumRole;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumInvitationPostRequest;
@@ -39,14 +41,19 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 class VsumInvitationServiceTest {
 
   private static final String FRONTEND_BASE_URL = "http://localhost:3000";
+  private static final Long OWNER_ID = 1L;
   private static final String OWNER_EMAIL = "owner@example.com";
   private static final String INVITEE_EMAIL = "viewer@example.com";
+  private static final String INVITEE_KEYCLOAK_ID = "9b1f6c2e-3d4a-4e5b-8c7d-6e5f4a3b2c1d";
+  private static final KeycloakAccount INVITEE_ACCOUNT =
+      new KeycloakAccount(INVITEE_KEYCLOAK_ID, "viewer");
 
   @Mock private VsumRepository vsumRepository;
   @Mock private VsumUserRepository vsumUserRepository;
   @Mock private VsumUserService vsumUserService;
   @Mock private VsumInvitationRepository vsumInvitationRepository;
   @Mock private UserRepository userRepository;
+  @Mock private KeycloakService keycloakService;
   @Mock private SmtpMailService mailService;
 
   private VsumInvitationService service;
@@ -63,11 +70,12 @@ class VsumInvitationServiceTest {
             vsumUserService,
             vsumInvitationRepository,
             userRepository,
+            keycloakService,
             mailService,
             FRONTEND_BASE_URL);
 
     owner = new User();
-    owner.setId(1L);
+    owner.setId(OWNER_ID);
     owner.setEmail(OWNER_EMAIL);
 
     vsum = new Vsum();
@@ -83,23 +91,30 @@ class VsumInvitationServiceTest {
     return VsumUser.builder().vsum(vsum).user(owner).role(VsumRole.OWNER).build();
   }
 
+  /** The invited email belongs to a Keycloak user whose user has the Keycloak ID. */
+  private void givenRegisteredInvitee(User invitee) {
+    when(keycloakService.findAccountByEmail(INVITEE_EMAIL))
+        .thenReturn(Optional.of(INVITEE_ACCOUNT));
+    when(userRepository.findByKeycloakIdAndRemovedAtIsNull(INVITEE_KEYCLOAK_ID))
+        .thenReturn(Optional.of(invitee));
+  }
+
   @Test
   void invite_registeredUser_createsViewerMembership_marksAccepted_andSendsEmail() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, OWNER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(ownerMembership()));
 
     User invitee = new User();
     invitee.setId(2L);
     invitee.setEmail(INVITEE_EMAIL);
     invitee.setLastName("Doe");
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(INVITEE_EMAIL))
-        .thenReturn(Optional.of(invitee));
+    givenRegisteredInvitee(invitee);
     when(vsumUserRepository.existsByVsumAndVsum_RemovedAtIsNullAndUserAndUser_RemovedAtIsNull(
             vsum, invitee))
         .thenReturn(false);
 
-    service.invite(OWNER_EMAIL, request(INVITEE_EMAIL));
+    service.invite(OWNER_ID, request(INVITEE_EMAIL));
 
     verify(vsumUserService).create(vsum, invitee, VsumRole.VIEWER);
 
@@ -118,15 +133,14 @@ class VsumInvitationServiceTest {
   @Test
   void invite_unregisteredEmail_storesPendingInvitation_andSendsEmail() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, OWNER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(ownerMembership()));
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(INVITEE_EMAIL))
-        .thenReturn(Optional.empty());
+    when(keycloakService.findAccountByEmail(INVITEE_EMAIL)).thenReturn(Optional.empty());
     when(vsumInvitationRepository.existsByVsumAndInviteeEmailIgnoreCaseAndStatus(
             vsum, INVITEE_EMAIL, VsumInvitationStatus.PENDING))
         .thenReturn(false);
 
-    service.invite(OWNER_EMAIL, request(INVITEE_EMAIL));
+    service.invite(OWNER_ID, request(INVITEE_EMAIL));
 
     verify(vsumUserService, never()).create(any(), any(), any());
 
@@ -145,17 +159,16 @@ class VsumInvitationServiceTest {
   @Test
   void invite_normalizesEmail_beforeLookupAndStorage() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, OWNER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(ownerMembership()));
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(INVITEE_EMAIL))
-        .thenReturn(Optional.empty());
+    when(keycloakService.findAccountByEmail(INVITEE_EMAIL)).thenReturn(Optional.empty());
     when(vsumInvitationRepository.existsByVsumAndInviteeEmailIgnoreCaseAndStatus(
             vsum, INVITEE_EMAIL, VsumInvitationStatus.PENDING))
         .thenReturn(false);
 
-    service.invite(OWNER_EMAIL, request("  Viewer@Example.COM "));
+    service.invite(OWNER_ID, request("  Viewer@Example.COM "));
 
-    verify(userRepository).findByEmailIgnoreCaseAndRemovedAtIsNull(INVITEE_EMAIL);
+    verify(keycloakService).findAccountByEmail(INVITEE_EMAIL);
     ArgumentCaptor<VsumInvitation> captor = ArgumentCaptor.forClass(VsumInvitation.class);
     verify(vsumInvitationRepository).save(captor.capture());
     assertThat(captor.getValue().getInviteeEmail()).isEqualTo(INVITEE_EMAIL);
@@ -165,7 +178,7 @@ class VsumInvitationServiceTest {
   void invite_throwsNotFound_whenVsumMissing() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.invite(OWNER_EMAIL, request(INVITEE_EMAIL)))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, request(INVITEE_EMAIL)))
         .isInstanceOf(NotFoundException.class);
 
     verifyNoInteractions(mailService);
@@ -174,10 +187,10 @@ class VsumInvitationServiceTest {
   @Test
   void invite_throwsAccessDenied_whenCallerNotMember() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, OWNER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.invite(OWNER_EMAIL, request(INVITEE_EMAIL)))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, request(INVITEE_EMAIL)))
         .isInstanceOf(AccessDeniedException.class);
 
     verifyNoInteractions(mailService);
@@ -188,10 +201,10 @@ class VsumInvitationServiceTest {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
     VsumUser viewerMembership =
         VsumUser.builder().vsum(vsum).user(owner).role(VsumRole.VIEWER).build();
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, OWNER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(viewerMembership));
 
-    assertThatThrownBy(() -> service.invite(OWNER_EMAIL, request(INVITEE_EMAIL)))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, request(INVITEE_EMAIL)))
         .isInstanceOf(AccessDeniedException.class);
 
     verifyNoInteractions(mailService);
@@ -205,20 +218,19 @@ class VsumInvitationServiceTest {
     member.setEmail(memberEmail);
 
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, memberEmail))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, member.getId()))
         .thenReturn(
             Optional.of(VsumUser.builder().vsum(vsum).user(member).role(VsumRole.MEMBER).build()));
 
     User invitee = new User();
     invitee.setId(2L);
     invitee.setEmail(INVITEE_EMAIL);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(INVITEE_EMAIL))
-        .thenReturn(Optional.of(invitee));
+    givenRegisteredInvitee(invitee);
     when(vsumUserRepository.existsByVsumAndVsum_RemovedAtIsNullAndUserAndUser_RemovedAtIsNull(
             vsum, invitee))
         .thenReturn(false);
 
-    service.invite(memberEmail, request(INVITEE_EMAIL));
+    service.invite(member.getId(), request(INVITEE_EMAIL));
 
     verify(vsumUserService).create(vsum, invitee, VsumRole.VIEWER);
     verify(mailService)
@@ -229,31 +241,31 @@ class VsumInvitationServiceTest {
   @Test
   void invite_throwsSelfInvite_whenInvitingOwnEmail() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, OWNER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(ownerMembership()));
 
-    assertThatThrownBy(() -> service.invite(OWNER_EMAIL, request("Owner@Example.com")))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, request("Owner@Example.com")))
         .isInstanceOf(OwnerCannotAddSelfAsMemberException.class);
 
+    verifyNoInteractions(keycloakService);
     verifyNoInteractions(mailService);
   }
 
   @Test
   void invite_throwsDuplicateMembership_whenRegisteredUserAlreadyMember() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, OWNER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(ownerMembership()));
 
     User invitee = new User();
     invitee.setId(2L);
     invitee.setEmail(INVITEE_EMAIL);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(INVITEE_EMAIL))
-        .thenReturn(Optional.of(invitee));
+    givenRegisteredInvitee(invitee);
     when(vsumUserRepository.existsByVsumAndVsum_RemovedAtIsNullAndUserAndUser_RemovedAtIsNull(
             vsum, invitee))
         .thenReturn(true);
 
-    assertThatThrownBy(() -> service.invite(OWNER_EMAIL, request(INVITEE_EMAIL)))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, request(INVITEE_EMAIL)))
         .isInstanceOf(DuplicateVsumMembershipException.class);
 
     verify(vsumUserService, never()).create(any(), any(), any());
@@ -263,20 +275,67 @@ class VsumInvitationServiceTest {
   @Test
   void invite_throwsInvitationAlreadyExists_whenPendingInvitationExists() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, OWNER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(ownerMembership()));
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(INVITEE_EMAIL))
-        .thenReturn(Optional.empty());
+    when(keycloakService.findAccountByEmail(INVITEE_EMAIL)).thenReturn(Optional.empty());
     when(vsumInvitationRepository.existsByVsumAndInviteeEmailIgnoreCaseAndStatus(
             vsum, INVITEE_EMAIL, VsumInvitationStatus.PENDING))
         .thenReturn(true);
     VsumInvitationPostRequest invitationRequest = request(INVITEE_EMAIL);
 
-    assertThatThrownBy(() -> service.invite(OWNER_EMAIL, invitationRequest))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, invitationRequest))
         .isInstanceOf(VsumInvitationAlreadyExistsException.class);
 
     verify(vsumInvitationRepository, never()).save(any());
     verifyNoInteractions(mailService);
+  }
+
+  @Test
+  void invite_findsTheInviteeByUsername_whenTheirUserHasNoKeycloakIdYet() {
+    when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
+        .thenReturn(Optional.of(ownerMembership()));
+    User invitee = new User();
+    invitee.setId(2L);
+    invitee.setEmail(INVITEE_EMAIL);
+    when(keycloakService.findAccountByEmail(INVITEE_EMAIL))
+        .thenReturn(Optional.of(INVITEE_ACCOUNT));
+    when(userRepository.findByKeycloakIdAndRemovedAtIsNull(INVITEE_KEYCLOAK_ID))
+        .thenReturn(Optional.empty());
+    when(userRepository.findOldestWithoutKeycloakIdByUsername("viewer"))
+        .thenReturn(Optional.of(invitee));
+    when(vsumUserRepository.existsByVsumAndVsum_RemovedAtIsNullAndUserAndUser_RemovedAtIsNull(
+            vsum, invitee))
+        .thenReturn(false);
+
+    service.invite(OWNER_ID, request(INVITEE_EMAIL));
+
+    verify(vsumUserService).create(vsum, invitee, VsumRole.VIEWER);
+  }
+
+  @Test
+  void invite_storesPendingInvitation_whenNoUserBelongsToTheEmailsKeycloakUser() {
+    // e.g. the Keycloak user has never signed in, or was recreated with an older user's email
+    when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
+        .thenReturn(Optional.of(ownerMembership()));
+    when(keycloakService.findAccountByEmail(INVITEE_EMAIL))
+        .thenReturn(Optional.of(INVITEE_ACCOUNT));
+    when(userRepository.findByKeycloakIdAndRemovedAtIsNull(INVITEE_KEYCLOAK_ID))
+        .thenReturn(Optional.empty());
+    when(userRepository.findOldestWithoutKeycloakIdByUsername("viewer"))
+        .thenReturn(Optional.empty());
+    when(vsumInvitationRepository.existsByVsumAndInviteeEmailIgnoreCaseAndStatus(
+            vsum, INVITEE_EMAIL, VsumInvitationStatus.PENDING))
+        .thenReturn(false);
+
+    service.invite(OWNER_ID, request(INVITEE_EMAIL));
+
+    verify(userRepository, never()).findByEmailIgnoreCaseAndRemovedAtIsNull(any());
+    verify(vsumUserService, never()).create(any(), any(), any());
+    ArgumentCaptor<VsumInvitation> captor = ArgumentCaptor.forClass(VsumInvitation.class);
+    verify(vsumInvitationRepository).save(captor.capture());
+    assertThat(captor.getValue().getStatus()).isEqualTo(VsumInvitationStatus.PENDING);
   }
 
   @Test

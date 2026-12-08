@@ -19,21 +19,19 @@ import tools.vitruv.methodologist.general.service.FileStorageService;
 @ExtendWith(MockitoExtension.class)
 class FileStorageControllerTest {
 
-  private static final String EMAIL = "test@example.com";
+  private static final Long CALLER_ID = 1L;
 
   @InjectMocks FileStorageController controller;
   @Mock FileStorageService fileStorageService;
   @Mock KeycloakAuthentication authentication;
-  @Mock KeycloakAuthentication.ParsedToken parsedToken;
 
   @Test
   void updateNeoJoin_updatesTheFileAsANeoJoinFile() throws Exception {
-    when(authentication.getParsedToken()).thenReturn(parsedToken);
-    when(parsedToken.getEmail()).thenReturn(EMAIL);
+    when(authentication.getUserId()).thenReturn(CALLER_ID);
     MockMultipartFile file =
         new MockMultipartFile("file", "Brake.nj", "text/plain", "export Brake".getBytes());
     FileStorageResponse updated = FileStorageResponse.builder().id(20L).build();
-    when(fileStorageService.updateFile(EMAIL, 20L, FileEnumType.NEO_JOIN, file))
+    when(fileStorageService.updateFile(CALLER_ID, 20L, FileEnumType.NEO_JOIN, file))
         .thenReturn(updated);
 
     ResponseTemplateDto<FileStorageResponse> response =

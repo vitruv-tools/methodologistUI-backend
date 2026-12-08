@@ -31,7 +31,7 @@ import tools.vitruv.methodologist.exception.NotFoundException;
 @ExtendWith(MockitoExtension.class)
 class VsumDeploymentBundleServiceTest {
 
-  private static final String BUILD_EMAIL = "x@y.com";
+  private static final Long CALLER_ID = 1L;
   private static final Long BUILD_ID = 1L;
 
   @TempDir private Path tempDir;
@@ -51,7 +51,7 @@ class VsumDeploymentBundleServiceTest {
   void createDeploymentBundle_shouldContainTheBuiltJar() throws IOException {
     byte[] jarBytes = authorizeBuildableVsum();
 
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
+    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(CALLER_ID, BUILD_ID));
 
     assertThat(entries).containsEntry(JAR_ENTRY_NAME, jarBytes);
   }
@@ -61,7 +61,7 @@ class VsumDeploymentBundleServiceTest {
       throws IOException, URISyntaxException {
     authorizeBuildableVsum();
 
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
+    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(CALLER_ID, BUILD_ID));
 
     assertThat(entries).containsOnlyKeys(expectedBundleEntryNames());
   }
@@ -70,7 +70,7 @@ class VsumDeploymentBundleServiceTest {
   void createDeploymentBundle_shouldKeepTheLauncherScriptsExecutable() throws IOException {
     authorizeBuildableVsum();
 
-    byte[] bundle = service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID);
+    byte[] bundle = service.createDeploymentBundle(CALLER_ID, BUILD_ID);
 
     Path archive = writeToTempFile(bundle);
     Map<String, String> env = new HashMap<>();
@@ -88,7 +88,7 @@ class VsumDeploymentBundleServiceTest {
   void createDeploymentBundle_shouldShipDockerFilesThatRunTheJarEntry() throws IOException {
     authorizeBuildableVsum();
 
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
+    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(CALLER_ID, BUILD_ID));
 
     String dockerfile = new String(entries.get("Dockerfile"), StandardCharsets.UTF_8);
     String compose = new String(entries.get("docker-compose.yaml"), StandardCharsets.UTF_8);
@@ -108,19 +108,19 @@ class VsumDeploymentBundleServiceTest {
 
   @Test
   void createDeploymentBundle_shouldThrowAccessDenied_whenUserNotMember() {
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID))
+    when(vsumBuildService.buildAndWait(CALLER_ID, BUILD_ID))
         .thenThrow(new org.springframework.security.access.AccessDeniedException("no"));
 
-    assertThatThrownBy(() -> service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID))
+    assertThatThrownBy(() -> service.createDeploymentBundle(CALLER_ID, BUILD_ID))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }
 
   @Test
   void createDeploymentBundle_shouldThrowNotFound_whenNoReactions() {
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID))
+    when(vsumBuildService.buildAndWait(CALLER_ID, BUILD_ID))
         .thenThrow(new NotFoundException("Reaction files"));
 
-    assertThatThrownBy(() -> service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID))
+    assertThatThrownBy(() -> service.createDeploymentBundle(CALLER_ID, BUILD_ID))
         .isInstanceOf(NotFoundException.class);
   }
 
@@ -131,7 +131,7 @@ class VsumDeploymentBundleServiceTest {
    */
   private byte[] authorizeBuildableVsum() {
     byte[] jarBytes = "FAKEJAR".getBytes(StandardCharsets.UTF_8);
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID)).thenReturn(jarBytes);
+    when(vsumBuildService.buildAndWait(CALLER_ID, BUILD_ID)).thenReturn(jarBytes);
     return jarBytes;
   }
 

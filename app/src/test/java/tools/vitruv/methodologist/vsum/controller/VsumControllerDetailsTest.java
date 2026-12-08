@@ -47,7 +47,7 @@ import tools.vitruv.methodologist.vsum.service.VsumService;
  */
 @SpringBootTest(classes = VsumControllerDetailsTest.TestApplication.class)
 class VsumControllerDetailsTest {
-  private static final String CALLER_EMAIL = "alice@example.com";
+  private static final Long CALLER_ID = 1L;
   private static final String DETAILS_URL = "/api/v1/vsums/7/details";
 
   @Autowired WebApplicationContext context;
@@ -83,7 +83,7 @@ class VsumControllerDetailsTest {
             .role(role)
             .userId(42L)
             .build();
-    when(vsumService.findVsumWithDetails(CALLER_EMAIL, 7L)).thenReturn(response);
+    when(vsumService.findVsumWithDetails(CALLER_ID, 7L)).thenReturn(response);
 
     mockMvc
         .perform(get(DETAILS_URL).with(user()))
@@ -99,7 +99,7 @@ class VsumControllerDetailsTest {
 
   @Test
   void findVsumWithDetails_answersForbidden_whenCallerHasNoAccess() throws Exception {
-    when(vsumService.findVsumWithDetails(CALLER_EMAIL, 7L))
+    when(vsumService.findVsumWithDetails(CALLER_ID, 7L))
         .thenThrow(new AccessDeniedException("denied"));
 
     mockMvc
@@ -109,10 +109,10 @@ class VsumControllerDetailsTest {
   }
 
   private static RequestPostProcessor user() {
-    Jwt jwt =
-        Jwt.withTokenValue("token").header("alg", "none").claim("email", CALLER_EMAIL).build();
+    Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").subject("caller-sub").build();
     return authentication(
-        new KeycloakAuthentication(jwt, List.of(new SimpleGrantedAuthority("ROLE_user"))));
+        new KeycloakAuthentication(
+            jwt, List.of(new SimpleGrantedAuthority("ROLE_user")), CALLER_ID));
   }
 
   /** Security configuration, exception handling and the controller; persistence is left out. */
