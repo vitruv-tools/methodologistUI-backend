@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -110,15 +111,33 @@ public class SecurityConfiguration {
 
       // The collaboration server's service account has no email and is not a platform user.
       if (!isCollaborationService(authorities)) {
-        userService.syncWithKeycloak(
-            jwt.getClaimAsString("email"),
-            jwt.getClaimAsString("preferred_username"),
-            jwt.getClaimAsString("given_name"),
-            jwt.getClaimAsString("family_name"));
+        syncUser(jwt);
       }
 
       return new KeycloakAuthentication(jwt, authorities);
     };
+  }
+
+  /**
+   * Creates or updates the token's user. The first requests of a new user may arrive at the same
+   * time and all try to create its row; only one succeeds, since a Keycloak ID is unique, and the
+   * others find that row when they try again.
+   */
+  private void syncUser(Jwt jwt) {
+    try {
+      syncWithKeycloak(jwt);
+    } catch (DataIntegrityViolationException e) {
+      syncWithKeycloak(jwt);
+    }
+  }
+
+  private void syncWithKeycloak(Jwt jwt) {
+    userService.syncWithKeycloak(
+        jwt.getSubject(),
+        jwt.getClaimAsString("email"),
+        jwt.getClaimAsString("preferred_username"),
+        jwt.getClaimAsString("given_name"),
+        jwt.getClaimAsString("family_name"));
   }
 
   private static boolean isCollaborationService(Collection<GrantedAuthority> authorities) {

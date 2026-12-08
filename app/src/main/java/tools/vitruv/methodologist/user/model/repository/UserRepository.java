@@ -103,11 +103,22 @@ public interface UserRepository extends JpaRepository<User, Long> {
       Pageable pageable);
 
   /**
-   * Finds a non-deleted user by username, ignoring case.
+   * Finds a non-deleted user by Keycloak's ID, the {@code sub} claim of their tokens.
    *
-   * @param email the username to search for (case-insensitive)
+   * @param keycloakId Keycloak's ID of the user
    * @return an {@link java.util.Optional} containing the user if found and not removed, otherwise
    *     empty
    */
-  Optional<User> findByUsernameIgnoreCaseAndRemovedAtIsNull(String email);
+  Optional<User> findByKeycloakIdAndRemovedAtIsNull(String keycloakId);
+
+  /**
+   * Finds a non-deleted user without Keycloak's ID by username, ignoring case. Such a row was
+   * created before users were matched by that ID, or by sign-up. If there are several, e.g. created
+   * by two first requests at the same time, the oldest is returned.
+   *
+   * @param username the username to search for (case-insensitive)
+   * @return an {@link java.util.Optional} containing the oldest matching user, otherwise empty
+   */
+  Optional<User> findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
+      String username);
 }
