@@ -112,6 +112,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
   Optional<User> findByKeycloakIdAndRemovedAtIsNull(String keycloakId);
 
   /**
+   * Checks whether a non-deleted user has Keycloak's ID.
+   *
+   * @param keycloakId Keycloak's ID of the user
+   * @return {@code true} if a user that is not removed has the ID
+   */
+  boolean existsByKeycloakIdAndRemovedAtIsNull(String keycloakId);
+
+  /**
    * Finds a non-deleted user without Keycloak's ID by username, ignoring case. Such a row was
    * created before users were matched by that ID, or by sign-up. If there are several, e.g. created
    * by two first requests at the same time, the oldest is returned.
@@ -119,6 +127,14 @@ public interface UserRepository extends JpaRepository<User, Long> {
    * @param username the username to search for (case-insensitive)
    * @return an {@link java.util.Optional} containing the oldest matching user, otherwise empty
    */
-  Optional<User> findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-      String username);
+  @Query(
+      """
+      SELECT u FROM User u
+      WHERE lower(u.username) = lower(:username)
+        AND u.keycloakId IS NULL
+        AND u.removedAt IS NULL
+      ORDER BY u.id
+      LIMIT 1
+      """)
+  Optional<User> findOldestWithoutKeycloakIdByUsername(@Param("username") String username);
 }

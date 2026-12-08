@@ -289,11 +289,7 @@ public class UserService {
     Optional<User> existingUser =
         userRepository
             .findByKeycloakIdAndRemovedAtIsNull(keycloakId)
-            .or(
-                () ->
-                    userRepository
-                        .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                            username));
+            .or(() -> userRepository.findOldestWithoutKeycloakIdByUsername(username));
     boolean isNewUser = existingUser.isEmpty();
 
     User userToSave =
@@ -307,6 +303,18 @@ public class UserService {
     if (isNewUser) {
       vsumInvitationService.applyPendingInvitations(userToSave);
     }
+  }
+
+  /**
+   * Checks whether a non-removed user has the given Keycloak ID, for example because another
+   * request created the user.
+   *
+   * @param keycloakId Keycloak's ID of the user, the {@code sub} claim of their token
+   * @return {@code true} if a user that is not removed has the ID
+   */
+  @Transactional(readOnly = true)
+  public boolean existsByKeycloakId(String keycloakId) {
+    return userRepository.existsByKeycloakIdAndRemovedAtIsNull(keycloakId);
   }
 
   /**
@@ -348,6 +356,11 @@ public class UserService {
    * @return the updated user entity
    */
   private User updateExistingUser(User user, String keycloakId, String email, String username) {
+    if (user.getKeycloakId() == null) {
+      // Found by username. When this no longer appears, the username fallback can go (#472).
+      AuditLog.afterCommit(
+          () -> log.info("User {} was matched by username and got its Keycloak ID", user.getId()));
+    }
     user.setKeycloakId(keycloakId);
     user.setEmail(email);
     user.setUsername(username);

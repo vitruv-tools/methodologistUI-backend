@@ -20,9 +20,9 @@ import tools.vitruv.methodologist.user.RoleType;
 import tools.vitruv.methodologist.user.model.User;
 
 /**
- * Finds users through JPA in an in-memory H2 database, to check the derived queries that match the
- * user of a token: by Keycloak's ID, and by username for a row that has no Keycloak ID yet. The
- * context contains only the data source, JPA and {@link UserRepository}.
+ * Finds users through JPA in an in-memory H2 database, to check the queries that match the user of
+ * a token: by Keycloak's ID, and by username for a row that has no Keycloak ID yet. The context
+ * contains only the data source, JPA and {@link UserRepository}.
  */
 @SpringBootTest(
     classes = UserRepositoryTest.JpaTestApplication.class,
@@ -57,30 +57,33 @@ class UserRepositoryTest {
   }
 
   @Test
-  void findFirstByUsername_ignoresUsersWithAKeycloakIdAndRemovedUsers_andReturnsTheOldest() {
+  void findOldestWithoutKeycloakId_ignoresUsersWithAnIdAndRemovedUsers_andReturnsTheOldest() {
     userRepository.save(user("alice", KEYCLOAK_ID, null));
     userRepository.save(user("alice", null, Instant.parse("2026-01-01T00:00:00Z")));
     User oldest = userRepository.save(user("ALICE", null, null));
     userRepository.save(user("Alice", null, null));
 
-    assertThat(
-            userRepository
-                .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                    "aLiCe"))
+    assertThat(userRepository.findOldestWithoutKeycloakIdByUsername("aLiCe"))
         .get()
         .extracting(User::getId)
         .isEqualTo(oldest.getId());
   }
 
   @Test
-  void findFirstByUsername_findsNothing_whenEveryUserWithTheUsernameHasAKeycloakId() {
+  void findOldestWithoutKeycloakId_findsNothing_whenEveryUserWithTheUsernameHasAnId() {
     userRepository.save(user("alice", KEYCLOAK_ID, null));
 
-    assertThat(
-            userRepository
-                .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                    "alice"))
-        .isEmpty();
+    assertThat(userRepository.findOldestWithoutKeycloakIdByUsername("alice")).isEmpty();
+  }
+
+  @Test
+  void existsByKeycloakId_isTrueOnlyForAnActiveUserWithTheId() {
+    userRepository.save(user("bob", "removed-id", Instant.parse("2026-01-01T00:00:00Z")));
+    userRepository.save(user("alice", KEYCLOAK_ID, null));
+
+    assertThat(userRepository.existsByKeycloakIdAndRemovedAtIsNull(KEYCLOAK_ID)).isTrue();
+    assertThat(userRepository.existsByKeycloakIdAndRemovedAtIsNull("removed-id")).isFalse();
+    assertThat(userRepository.existsByKeycloakIdAndRemovedAtIsNull("another-id")).isFalse();
   }
 
   private static User user(String username, String keycloakId, Instant removedAt) {

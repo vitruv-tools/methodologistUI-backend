@@ -910,9 +910,7 @@ class UserServiceTest {
     assertThat(saved.getEmail()).isEqualTo("new@example.com");
     assertThat(saved.getUsername()).isEqualTo("newname");
     assertThat(saved.getFirstName()).isEqualTo("Old");
-    verify(userRepository, never())
-        .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-            anyString());
+    verify(userRepository, never()).findOldestWithoutKeycloakIdByUsername(anyString());
     verify(keycloakService).assignUserRole("newname", "user");
     verify(vsumInvitationService, never()).applyPendingInvitations(any());
   }
@@ -926,8 +924,7 @@ class UserServiceTest {
     existing.setFirstName("John");
     existing.setLastName("Doe");
     existing.setRoleType(RoleType.USER);
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc("john"))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername("john"))
         .thenReturn(Optional.of(existing));
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "john@example.com", "john", "John", "Doe");
@@ -937,6 +934,58 @@ class UserServiceTest {
     assertThat(savedCaptor.getValue().getId()).isEqualTo(3L);
     assertThat(savedCaptor.getValue().getKeycloakId()).isEqualTo(KEYCLOAK_ID);
     verify(vsumInvitationService, never()).applyPendingInvitations(any());
+  }
+
+  @Test
+  void syncWithKeycloak_logsTheUserId_whenItMatchedTheUserByUsername() {
+    User existing = existingJohn(null);
+    when(userRepository.findOldestWithoutKeycloakIdByUsername("john"))
+        .thenReturn(Optional.of(existing));
+
+    List<ILoggingEvent> events =
+        logsOf(
+            () ->
+                userService.syncWithKeycloak(
+                    KEYCLOAK_ID, "john@example.com", "john", "John", "Doe"));
+
+    assertThat(events)
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .containsExactly("User 3 was matched by username and got its Keycloak ID");
+  }
+
+  @Test
+  void syncWithKeycloak_logsNothing_whenItFoundTheUserByKeycloakId() {
+    User existing = existingJohn(KEYCLOAK_ID);
+    when(userRepository.findByKeycloakIdAndRemovedAtIsNull(KEYCLOAK_ID))
+        .thenReturn(Optional.of(existing));
+
+    List<ILoggingEvent> events =
+        logsOf(
+            () ->
+                userService.syncWithKeycloak(
+                    KEYCLOAK_ID, "john@example.com", "john", "John", "Doe"));
+
+    assertThat(events).isEmpty();
+  }
+
+  @Test
+  void existsByKeycloakId_asksTheRepositoryForAUserThatIsNotRemoved() {
+    when(userRepository.existsByKeycloakIdAndRemovedAtIsNull(KEYCLOAK_ID)).thenReturn(true);
+
+    assertThat(userService.existsByKeycloakId(KEYCLOAK_ID)).isTrue();
+    assertThat(userService.existsByKeycloakId("another-id")).isFalse();
+  }
+
+  private static User existingJohn(String keycloakId) {
+    User existing = new User();
+    existing.setId(3L);
+    existing.setKeycloakId(keycloakId);
+    existing.setEmail("john@example.com");
+    existing.setUsername("john");
+    existing.setFirstName("John");
+    existing.setLastName("Doe");
+    existing.setRoleType(RoleType.USER);
+    return existing;
   }
 
   @Test
@@ -977,9 +1026,7 @@ class UserServiceTest {
     String firstName = "John";
     String lastName = "Doe";
 
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.empty());
 
     userService.syncWithKeycloak(KEYCLOAK_ID, email, username, firstName, lastName);
@@ -1010,9 +1057,7 @@ class UserServiceTest {
     existingUser.setVerified(true);
     existingUser.setRoleType(RoleType.USER);
 
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.of(existingUser));
 
     String newEmail = "updatedemail@example.com";
@@ -1044,9 +1089,7 @@ class UserServiceTest {
     existingUser.setLastName("Value");
     existingUser.setRoleType(RoleType.USER);
 
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.of(existingUser));
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", username, "New", "Value");
@@ -1064,9 +1107,7 @@ class UserServiceTest {
   @Test
   void syncWithKeycloak_callsKeycloakRoleAssignment_forNewUser() {
     String username = "newuser";
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.empty());
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", username, "John", "Doe");
@@ -1085,9 +1126,7 @@ class UserServiceTest {
     existing.setLastName("Name");
     existing.setRoleType(RoleType.USER);
 
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.of(existing));
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", username, "John", "Doe");
@@ -1102,9 +1141,7 @@ class UserServiceTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Email cannot be null or blank");
 
-    verify(userRepository, never())
-        .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-            anyString());
+    verify(userRepository, never()).findOldestWithoutKeycloakIdByUsername(anyString());
     verify(userRepository, never()).save(any());
     verify(keycloakService, never()).assignUserRole(anyString(), anyString());
   }
@@ -1116,9 +1153,7 @@ class UserServiceTest {
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("Email cannot be null or blank");
 
-    verify(userRepository, never())
-        .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-            anyString());
+    verify(userRepository, never()).findOldestWithoutKeycloakIdByUsername(anyString());
     verify(userRepository, never()).save(any());
   }
 
@@ -1202,24 +1237,19 @@ class UserServiceTest {
     existing.setRoleType(RoleType.USER);
 
     String username = "JohnDoe";
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.of(existing));
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "newemail@example.com", username, "John", "Doe");
 
-    verify(userRepository)
-        .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(username);
+    verify(userRepository).findOldestWithoutKeycloakIdByUsername(username);
     verify(keycloakService).assignUserRole(username, "user");
   }
 
   @Test
   void syncWithKeycloak_doesNotUpdateRemovedUsers() {
     String username = "removeduser";
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.empty());
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "new@example.com", username, "John", "Doe");
@@ -1233,9 +1263,7 @@ class UserServiceTest {
 
   @Test
   void syncWithKeycloak_newUserHasUserRoleByDefault() {
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                "newuser"))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername("newuser"))
         .thenReturn(Optional.empty());
 
     userService.syncWithKeycloak(KEYCLOAK_ID, "user@example.com", "newuser", "Test", "User");
@@ -1249,9 +1277,7 @@ class UserServiceTest {
   @Test
   void syncWithKeycloak_propagatesRepositorySaveException() {
     String username = "erroruser";
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.empty());
     doThrow(new RuntimeException("Database error")).when(userRepository).save(any());
 
@@ -1268,9 +1294,7 @@ class UserServiceTest {
   @Test
   void syncWithKeycloak_propagatesKeycloakRoleAssignmentException() {
     String username = "keycloakerror";
-    when(userRepository
-            .findFirstByUsernameIgnoreCaseAndKeycloakIdIsNullAndRemovedAtIsNullOrderByIdAsc(
-                username))
+    when(userRepository.findOldestWithoutKeycloakIdByUsername(username))
         .thenReturn(Optional.empty());
     doThrow(new RuntimeException("Keycloak service down"))
         .when(keycloakService)

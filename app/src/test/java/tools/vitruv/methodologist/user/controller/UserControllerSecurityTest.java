@@ -1,5 +1,6 @@
 package tools.vitruv.methodologist.user.controller;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -115,7 +116,7 @@ class UserControllerSecurityTest {
   }
 
   @Test
-  void aBearerToken_syncsItsUser_byTheSubClaim() throws Exception {
+  void bearerToken_syncsItsUser_byTheSubClaim() throws Exception {
     when(jwtDecoder.decode("token")).thenReturn(userToken());
 
     mockMvc
@@ -126,12 +127,13 @@ class UserControllerSecurityTest {
   }
 
   @Test
-  void aBearerToken_syncsItsUserAgain_whenAnotherRequestCreatedItAtTheSameTime() throws Exception {
+  void bearerToken_syncsItsUserAgain_whenAnotherRequestCreatedItAtTheSameTime() throws Exception {
     when(jwtDecoder.decode("token")).thenReturn(userToken());
     doThrow(new DataIntegrityViolationException("duplicate Keycloak ID"))
         .doNothing()
         .when(userService)
         .syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell");
+    when(userService.existsByKeycloakId(CALLER_SUB)).thenReturn(true);
 
     mockMvc
         .perform(get("/api/v1/users").header("Authorization", "Bearer token"))
@@ -140,6 +142,24 @@ class UserControllerSecurityTest {
     verify(userService, times(2))
         .syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell");
     verify(userService).findByEmail(CALLER_EMAIL);
+  }
+
+  @Test
+  void bearerToken_doesNotSyncAgain_whenTheViolationIsNotAnotherRequestsUser() {
+    when(jwtDecoder.decode("token")).thenReturn(userToken());
+    DataIntegrityViolationException violation =
+        new DataIntegrityViolationException("value too long for type character varying(255)");
+    doThrow(violation)
+        .when(userService)
+        .syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell");
+
+    assertThatThrownBy(
+            () -> mockMvc.perform(get("/api/v1/users").header("Authorization", "Bearer token")))
+        .isSameAs(violation);
+
+    verify(userService).syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell");
+    verify(userService).existsByKeycloakId(CALLER_SUB);
+    verify(userService, never()).findByEmail(any());
   }
 
   /** A decoded Keycloak access token of a user with the 'user' realm role. */
