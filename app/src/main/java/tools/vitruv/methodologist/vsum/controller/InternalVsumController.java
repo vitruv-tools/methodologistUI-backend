@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.vitruv.methodologist.ResponseTemplateDto;
+import tools.vitruv.methodologist.vsum.controller.dto.request.VsumMetaModelEcorePutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMemberAccessResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
@@ -92,6 +93,27 @@ public class InternalVsumController {
       @PathVariable Long id,
       @Valid @RequestBody VsumSyncChangesPutRequest vsumSyncChangesPutRequest) {
     vsumService.updateForService(id, vsumSyncChangesPutRequest);
+    return ResponseTemplateDto.<Void>builder().message(VSUM_UPDATED_SUCCESSFULLY).build();
+  }
+
+  /**
+   * Replaces the Ecore content of a meta model within any VSUM. Only the project's own copy is
+   * changed and its Ecore file keeps its ID; the model-library entry stays untouched. The GenModel
+   * is not regenerated. Answers {@code 404} if the VSUM is missing or in the trash or the meta
+   * model is not part of it, and {@code 400} if the Ecore is blank or not well-formed XML.
+   *
+   * @param vsumId the VSUM containing the meta model
+   * @param metaModelId the source meta-model ID from the model library
+   * @param request the new Ecore content
+   * @return a response indicating the project was updated
+   */
+  @PutMapping("/v1/vsums/{vsumId}/meta-models/{metaModelId}/ecore")
+  @PreAuthorize("hasRole('collaboration-service')")
+  public ResponseTemplateDto<Void> updateMetaModelEcore(
+      @PathVariable Long vsumId,
+      @PathVariable Long metaModelId,
+      @Valid @RequestBody VsumMetaModelEcorePutRequest request) {
+    vsumService.updateMetaModelEcoreForService(vsumId, metaModelId, request.ecore());
     return ResponseTemplateDto.<Void>builder().message(VSUM_UPDATED_SUCCESSFULLY).build();
   }
 }

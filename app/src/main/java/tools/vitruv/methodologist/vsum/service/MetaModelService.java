@@ -516,19 +516,53 @@ public class MetaModelService {
    */
   @Transactional
   public boolean updateProjectEcore(MetaModel projectMetaModel, byte[] ecore) {
-    if (Arrays.equals(projectMetaModel.getEcoreFile().getData(), ecore)) {
+    if (!overwriteProjectEcore(projectMetaModel, ecore)) {
       return false;
     }
 
-    MetaModel libraryMetaModel = projectMetaModel.getSource();
-    projectMetaModel.setEcoreFile(
-        projectOwnedFile(projectMetaModel.getEcoreFile(), libraryMetaModel.getEcoreFile()));
     projectMetaModel.setGenModelFile(
-        projectOwnedFile(projectMetaModel.getGenModelFile(), libraryMetaModel.getGenModelFile()));
-
-    fileStorageService.overwriteStoredContent(projectMetaModel.getEcoreFile(), ecore);
+        projectOwnedFile(
+            projectMetaModel.getGenModelFile(), projectMetaModel.getSource().getGenModelFile()));
     regenerateGenModels(projectMetaModel.getEcoreFile(), projectMetaModel);
     metaModelRepository.save(projectMetaModel);
+    return true;
+  }
+
+  /**
+   * Replaces the Ecore content of a VSUM's own meta model copy without touching its GenModel, so
+   * the setup-service is not called. The stored GenModel may then be older than the Ecore.
+   *
+   * <p>The model-library entry the copy was cloned from is never modified. If the copy still shares
+   * its Ecore file with the library entry, that file is cloned first; afterwards the copy's own
+   * file is overwritten in place, so its ID stays the same.
+   *
+   * @param projectMetaModel the VSUM's meta model copy; must have a library source
+   * @param ecore the complete new Ecore content
+   * @return {@code true} if the content changed, {@code false} if it was already the same
+   */
+  @Transactional
+  public boolean updateProjectEcoreWithoutGenModel(MetaModel projectMetaModel, byte[] ecore) {
+    if (!overwriteProjectEcore(projectMetaModel, ecore)) {
+      return false;
+    }
+    metaModelRepository.save(projectMetaModel);
+    return true;
+  }
+
+  /**
+   * Writes the Ecore content into the project copy's own Ecore file, cloning it first if it is
+   * shared with the library entry.
+   *
+   * @return {@code true} if the content changed, {@code false} if it was already the same
+   */
+  private boolean overwriteProjectEcore(MetaModel projectMetaModel, byte[] ecore) {
+    if (Arrays.equals(projectMetaModel.getEcoreFile().getData(), ecore)) {
+      return false;
+    }
+    projectMetaModel.setEcoreFile(
+        projectOwnedFile(
+            projectMetaModel.getEcoreFile(), projectMetaModel.getSource().getEcoreFile()));
+    fileStorageService.overwriteStoredContent(projectMetaModel.getEcoreFile(), ecore);
     return true;
   }
 

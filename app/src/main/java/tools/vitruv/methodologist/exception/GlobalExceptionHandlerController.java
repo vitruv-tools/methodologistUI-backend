@@ -544,6 +544,29 @@ public class GlobalExceptionHandlerController {
   }
 
   /**
+   * Handles {@link InvalidEcoreException} thrown when submitted Ecore content is not well-formed
+   * XML. Responds with HTTP 400 (Bad Request); neither the response nor the log contains the
+   * content.
+   *
+   * @param ex the thrown {@code InvalidEcoreException}
+   * @param handlerMethod the controller method where the exception was raised
+   * @param request the current {@code ServletWebRequest}
+   * @return a standardized {@code ErrorResponse} describing the problem
+   */
+  @ExceptionHandler(value = InvalidEcoreException.class)
+  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  @ResponseBody
+  public ErrorResponse invalidEcoreException(
+      InvalidEcoreException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
+    logClientError(ex, handlerMethod);
+    return ErrorResponse.builder()
+        .error(BAD_REQUEST_ERROR)
+        .message(InvalidEcoreException.MESSAGE)
+        .path(getPath(request))
+        .build();
+  }
+
+  /**
    * Handles {@link DataIntegrityViolationException} thrown when a database operation violates a
    * constraint, instead of letting it fall through to the generic 500 handler. Status and message
    * are chosen from the SQLState of the most specific cause:
