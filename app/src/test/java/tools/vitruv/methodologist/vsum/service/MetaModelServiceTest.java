@@ -507,7 +507,7 @@ class MetaModelServiceTest {
 
   @Test
   void delete_marksBlockingVsumsInTrash_inTheErrorMessage() {
-    Long callerId = 1L;
+    final Long callerId = 1L;
     Long id = 1L;
     MetaModel metaModel = new MetaModel();
     Vsum active = new Vsum();
@@ -576,7 +576,7 @@ class MetaModelServiceTest {
   void findAll_includesVsumsUsingEachLibraryMetaModel() {
     MetaModel used = MetaModel.builder().id(1L).build();
     MetaModel unused = MetaModel.builder().id(2L).build();
-    Vsum beta = vsumWithMember(10L, "Beta", 1L);
+    final Vsum beta = vsumWithMember(10L, "Beta", 1L);
     Vsum alpha = vsumWithMember(11L, "Alpha", 1L);
     alpha.setRemovedAt(Instant.EPOCH);
     when(metaModelRepository.findAll(any(), any(Pageable.class))).thenReturn(List.of(used, unused));

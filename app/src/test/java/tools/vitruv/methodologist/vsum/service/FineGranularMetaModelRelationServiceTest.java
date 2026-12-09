@@ -69,7 +69,7 @@ class FineGranularMetaModelRelationServiceTest {
 
   @Test
   void update_syncsFineGranularCreateUpdateDelete_andHistoryOnce() {
-    Long callerId = 7L;
+    final Long callerId = 7L;
     AtomicInteger historyCalls = new AtomicInteger();
     MemoizedSupplier<Boolean> historySupplier =
         new MemoizedSupplier<>(
@@ -127,7 +127,7 @@ class FineGranularMetaModelRelationServiceTest {
 
   @Test
   void update_noFineGranularDelta_noHistory_andNoCrudCalls() {
-    Long callerId = 7L;
+    final Long callerId = 7L;
     AtomicInteger historyCalls = new AtomicInteger();
     MemoizedSupplier<Boolean> historySupplier =
         new MemoizedSupplier<>(
