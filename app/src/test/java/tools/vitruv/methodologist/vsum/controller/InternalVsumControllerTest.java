@@ -45,8 +45,10 @@ import tools.vitruv.methodologist.user.service.UserService;
 import tools.vitruv.methodologist.vsum.VsumRole;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMemberAccessResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.VsumPublishStatusResponse;
 import tools.vitruv.methodologist.vsum.service.VsumDeploymentBundleService;
 import tools.vitruv.methodologist.vsum.service.VsumService;
+import tools.vitruv.methodologist.vsum.service.VsumVersionService;
 
 /**
  * Checks who may call the internal endpoints of the collaboration server and that its service
@@ -59,12 +61,15 @@ class InternalVsumControllerTest {
   private static final String INTERNAL_DETAILS_URL = "/api/internal/v1/vsums/7/details";
   private static final String INTERNAL_SYNC_URL = "/api/internal/v1/vsums/7/sync-changes";
   private static final String INTERNAL_MEMBERS_URL = "/api/internal/v1/vsums/7/members";
+  private static final String INTERNAL_PUBLISH_STATUS_URL =
+      "/api/internal/v1/vsums/7/publish-status";
   private static final String USER_DETAILS_URL = "/api/v1/vsums/7/details";
   private static final String USER_SYNC_URL = "/api/v1/vsums/7/sync-changes";
 
   @Autowired WebApplicationContext context;
 
   @MockitoBean VsumService vsumService;
+  @MockitoBean VsumVersionService vsumVersionService;
   @MockitoBean VsumDeploymentBundleService vsumDeploymentBundleService;
   @MockitoBean UserService userService;
   @MockitoBean JwtDecoder jwtDecoder;
@@ -154,12 +159,49 @@ class InternalVsumControllerTest {
   }
 
   @Test
+  void publishStatus_returnsTheStatusOfAnyProject_toTheServiceAccount() throws Exception {
+    when(vsumVersionService.findPublishStatusForService(7L))
+        .thenReturn(new VsumPublishStatusResponse(true, "Jane Doe", 3));
+
+    mockMvc
+        .perform(get(INTERNAL_PUBLISH_STATUS_URL).with(serviceAccount()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.running").value(true))
+        .andExpect(jsonPath("$.data.startedBy").value("Jane Doe"))
+        .andExpect(jsonPath("$.data.latestVersion").value(3))
+        .andExpect(jsonPath("$.message").isEmpty());
+  }
+
+  @Test
+  void publishStatus_answersNotFound_whenTheProjectIsMissingOrInTheTrash() throws Exception {
+    when(vsumVersionService.findPublishStatusForService(7L))
+        .thenThrow(new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
+
+    mockMvc
+        .perform(get(INTERNAL_PUBLISH_STATUS_URL).with(serviceAccount()))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
+  void publishStatus_isForbidden_forTheBackendsOwnServiceAccount() throws Exception {
+    mockMvc
+        .perform(get(INTERNAL_PUBLISH_STATUS_URL).with(authenticatedAs(backendServiceAccountJwt())))
+        .andExpect(status().isForbidden());
+
+    verifyNoInteractions(vsumVersionService);
+  }
+
+  @Test
   void internalEndpoints_areForbidden_forUserTokens() throws Exception {
     mockMvc.perform(get(INTERNAL_DETAILS_URL).with(user())).andExpect(status().isForbidden());
     mockMvc.perform(syncRequest(INTERNAL_SYNC_URL).with(user())).andExpect(status().isForbidden());
     mockMvc.perform(get(INTERNAL_MEMBERS_URL).with(user())).andExpect(status().isForbidden());
+    mockMvc
+        .perform(get(INTERNAL_PUBLISH_STATUS_URL).with(user()))
+        .andExpect(status().isForbidden());
 
     verifyNoInteractions(vsumService);
+    verifyNoInteractions(vsumVersionService);
   }
 
   @Test
@@ -167,8 +209,10 @@ class InternalVsumControllerTest {
     mockMvc.perform(get(INTERNAL_DETAILS_URL)).andExpect(status().isUnauthorized());
     mockMvc.perform(syncRequest(INTERNAL_SYNC_URL)).andExpect(status().isUnauthorized());
     mockMvc.perform(get(INTERNAL_MEMBERS_URL)).andExpect(status().isUnauthorized());
+    mockMvc.perform(get(INTERNAL_PUBLISH_STATUS_URL)).andExpect(status().isUnauthorized());
 
     verifyNoInteractions(vsumService);
+    verifyNoInteractions(vsumVersionService);
   }
 
   @Test

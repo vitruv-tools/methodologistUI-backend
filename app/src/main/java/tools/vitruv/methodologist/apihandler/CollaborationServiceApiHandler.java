@@ -19,8 +19,9 @@ import reactor.util.retry.Retry;
 /**
  * Component responsible for calling the internal API of the collaboration server, which keeps the
  * shared document of every open project. The backend tells it to reload a changed project, to close
- * a removed one, and to check the open connections of a project or a user again after access was
- * taken away. No notification has a body.
+ * a removed one, to check the open connections of a project or a user again after access was taken
+ * away, and to fetch a project's publish status again after a publish started or ended. No
+ * notification has a body.
  *
  * <p>The backend authenticates as its own service account (Keycloak client {@code
  * methodologist-backend}, realm role {@code methodologist-backend}) with the client credentials
@@ -34,6 +35,7 @@ public class CollaborationServiceApiHandler {
   public static final String CLOSE_URL = "/internal/projects/{id}/close";
   public static final String CHECK_ACCESS_URL = "/internal/projects/{id}/check-access";
   public static final String CHECK_USER_ACCESS_URL = "/internal/users/{id}/check-access";
+  public static final String PUBLISH_STATUS_URL = "/internal/projects/{id}/publish-status";
   public static final int CONNECT_TIMEOUT_IN_MILLIS = 2_000;
   public static final int RESPONSE_TIMEOUT_IN_SECONDS = 3;
 
@@ -169,6 +171,23 @@ public class CollaborationServiceApiHandler {
    */
   public void requestUserAccessCheck(Long userId) {
     send(CHECK_USER_ACCESS_URL, userId);
+  }
+
+  /**
+   * Tells the collaboration server that a publish of the given VSUM started or ended. The
+   * collaboration server then asks the backend for the VSUM's publish status and shares it with the
+   * users who have the project open. Does nothing if the integration is disabled.
+   *
+   * <p>Failures are retried like those of {@link #requestReload(Long)}. Blocks until the
+   * collaboration server accepted the request or all attempts failed.
+   *
+   * @param vsumId the id of the published VSUM
+   * @throws org.springframework.web.reactive.function.client.WebClientException if the
+   *     collaboration server cannot be reached or answers with an error, also after the retries
+   * @throws RuntimeException if no access token can be fetched from Keycloak
+   */
+  public void notifyPublishStatusChanged(Long vsumId) {
+    send(PUBLISH_STATUS_URL, vsumId);
   }
 
   private void send(String uri, Long id) {

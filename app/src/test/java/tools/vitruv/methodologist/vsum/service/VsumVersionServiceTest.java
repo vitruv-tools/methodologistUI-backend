@@ -10,6 +10,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,6 +31,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.security.access.AccessDeniedException;
@@ -37,6 +39,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.PublishInProgressException;
 import tools.vitruv.methodologist.general.FileEnumType;
+import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.general.model.repository.FileStorageRepository;
 import tools.vitruv.methodologist.user.model.User;
@@ -48,6 +51,7 @@ import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelResponse
 import tools.vitruv.methodologist.vsum.controller.dto.response.ViewsResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumBuildResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.VsumPublishStatusResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumVersionContentResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumVersionResponse;
 import tools.vitruv.methodologist.vsum.mapper.VsumBuildMapper;
@@ -61,6 +65,7 @@ import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.VsumVersion;
 import tools.vitruv.methodologist.vsum.model.VsumVersionContent;
 import tools.vitruv.methodologist.vsum.model.repository.ConstraintRuleSetRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
 
@@ -81,6 +86,7 @@ class VsumVersionServiceTest {
     LAYOUT.putObject("metaModels").putObject("10").put("x", 1).put("y", 2);
   }
 
+  @Mock private VsumRepository vsumRepository;
   @Mock private VsumUserRepository vsumUserRepository;
   @Mock private VsumVersionRepository vsumVersionRepository;
   @Mock private FileStorageRepository fileStorageRepository;
@@ -90,6 +96,7 @@ class VsumVersionServiceTest {
   @Mock private PlatformTransactionManager transactionManager;
   @Mock private VsumService vsumService;
   @Mock private ConstraintRuleSetRepository constraintRuleSetRepository;
+  @Mock private ApplicationEventPublisher applicationEventPublisher;
 
   private final AtomicLong fileIds = new AtomicLong(1000);
 
@@ -172,6 +179,7 @@ class VsumVersionServiceTest {
 
     service =
         new VsumVersionService(
+            vsumRepository,
             vsumUserRepository,
             vsumVersionRepository,
             fileStorageRepository,
@@ -184,7 +192,8 @@ class VsumVersionServiceTest {
             constraintRuleSetRepository,
             MAPPER,
             TIMEOUT_SECONDS,
-            transactionManager);
+            transactionManager,
+            applicationEventPublisher);
   }
 
   @Test
@@ -207,6 +216,13 @@ class VsumVersionServiceTest {
         .satisfies(copy -> assertCopyOf(copy, reaction));
     assertThat(version.getConstraints()).isEmpty();
     assertThat(version.getViews()).isEmpty();
+  }
+
+  @Test
+  void publish_announcesThatThePublishStarted() {
+    service.publish(EMAIL, VSUM_ID);
+
+    verify(applicationEventPublisher).publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
   }
 
   @Test
@@ -356,6 +372,7 @@ class VsumVersionServiceTest {
 
     verify(vsumBuildService, never()).queue(any(), any(), anyString());
     verify(vsumBuildService, never()).fail(anyLong(), anyString());
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
@@ -367,6 +384,7 @@ class VsumVersionServiceTest {
         .isInstanceOf(PublishInProgressException.class);
 
     verify(vsumBuildService, never()).submit(anyLong());
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
@@ -438,6 +456,82 @@ class VsumVersionServiceTest {
 
     verify(vsumBuildService, never()).fail(anyLong(), anyString());
     verify(vsumBuildService, never()).submit(anyLong());
+  }
+
+  @Test
+  void findPublishStatusForService_reportsTheRunningPublish_withThePublishersName() {
+    user.setFirstName("Jane");
+    user.setLastName("Doe");
+    givenActiveVsum();
+    when(vsumVersionRepository.findPendingByVsumId(VSUM_ID))
+        .thenReturn(Optional.of(pending(VsumBuildStatus.RUNNING, Instant.now(), Instant.now())));
+    when(vsumVersionRepository.findMaxNumberByVsumId(VSUM_ID)).thenReturn(Optional.of(2));
+
+    VsumPublishStatusResponse status = service.findPublishStatusForService(VSUM_ID);
+
+    assertThat(status.isRunning()).isTrue();
+    assertThat(status.getStartedBy()).isEqualTo("Jane Doe");
+    assertThat(status.getLatestVersion()).isEqualTo(2);
+  }
+
+  @Test
+  void findPublishStatusForService_reportsAQueuedPublishAsRunning() {
+    user.setFirstName("Jane");
+    user.setLastName("Doe");
+    givenActiveVsum();
+    when(vsumVersionRepository.findPendingByVsumId(VSUM_ID))
+        .thenReturn(Optional.of(pending(VsumBuildStatus.QUEUED, Instant.now(), null)));
+
+    VsumPublishStatusResponse status = service.findPublishStatusForService(VSUM_ID);
+
+    assertThat(status.isRunning()).isTrue();
+    assertThat(status.getStartedBy()).isEqualTo("Jane Doe");
+    assertThat(status.getLatestVersion()).isNull();
+  }
+
+  @Test
+  void findPublishStatusForService_reportsTheLatestVersion_whenNoPublishRuns() {
+    givenActiveVsum();
+    when(vsumVersionRepository.findMaxNumberByVsumId(VSUM_ID)).thenReturn(Optional.of(3));
+
+    VsumPublishStatusResponse status = service.findPublishStatusForService(VSUM_ID);
+
+    assertThat(status.isRunning()).isFalse();
+    assertThat(status.getStartedBy()).isNull();
+    assertThat(status.getLatestVersion()).isEqualTo(3);
+  }
+
+  @Test
+  void findPublishStatusForService_reportsNothing_forAVsumThatWasNeverPublished() {
+    givenActiveVsum();
+
+    VsumPublishStatusResponse status = service.findPublishStatusForService(VSUM_ID);
+
+    assertThat(status.isRunning()).isFalse();
+    assertThat(status.getStartedBy()).isNull();
+    assertThat(status.getLatestVersion()).isNull();
+  }
+
+  @Test
+  void findPublishStatusForService_doesNotReportAPendingVersionWhoseBuildHasFinished() {
+    givenActiveVsum();
+    when(vsumVersionRepository.findPendingByVsumId(VSUM_ID))
+        .thenReturn(Optional.of(pending(VsumBuildStatus.FAILED, Instant.now(), Instant.now())));
+
+    VsumPublishStatusResponse status = service.findPublishStatusForService(VSUM_ID);
+
+    assertThat(status.isRunning()).isFalse();
+    assertThat(status.getStartedBy()).isNull();
+  }
+
+  @Test
+  void findPublishStatusForService_throwsNotFound_whenTheVsumIsMissingOrInTheTrash() {
+    when(vsumRepository.existsByIdAndRemovedAtIsNull(VSUM_ID)).thenReturn(false);
+
+    assertThatThrownBy(() -> service.findPublishStatusForService(VSUM_ID))
+        .isInstanceOf(NotFoundException.class);
+
+    verifyNoInteractions(vsumVersionRepository);
   }
 
   @Test
@@ -528,6 +622,10 @@ class VsumVersionServiceTest {
   }
 
   // ---- fixtures -------------------------------------------------------------------------------
+
+  private void givenActiveVsum() {
+    when(vsumRepository.existsByIdAndRemovedAtIsNull(VSUM_ID)).thenReturn(true);
+  }
 
   /**
    * Version 3, published with content: the project "p" and the rule set "rules", whose OCL file is
