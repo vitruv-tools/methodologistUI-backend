@@ -26,6 +26,7 @@ import tools.vitruv.methodologist.apihandler.dto.response.KeycloakWebToken;
 import tools.vitruv.methodologist.exception.EmailExistsException;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
+import tools.vitruv.methodologist.exception.UsernameExistsException;
 import tools.vitruv.methodologist.exception.ValidationCodeExpiredException;
 import tools.vitruv.methodologist.exception.ValidationCodeNotExpiredYetException;
 import tools.vitruv.methodologist.exception.VerificationCodeException;
@@ -222,18 +223,21 @@ public class UserService {
   }
 
   /**
-   * Creates a new user from the provided sign-up request. Throws UserConflictException if the email
-   * already exists.
+   * Creates a new user from the provided sign-up request. The verification code is mailed only
+   * after the Keycloak user was created, so a failed sign-up sends no mail. If the mail fails, the
+   * Keycloak user is removed again and the sign-up fails.
    *
    * @param userPostRequest the request containing user sign-up information
    * @return the created User entity
+   * @throws EmailExistsException if the email already exists
+   * @throws UsernameExistsException if the username is already taken
    */
   @Transactional
   public User create(UserPostRequest userPostRequest) {
     checkEmailExistsOrThrow(userPostRequest.getEmail());
+    checkUsernameExistsOrThrow(userPostRequest.getUsername());
     User user = userMapper.toUser(userPostRequest);
     OtpResult otp = generateOtp(Duration.ofMinutes(ttlMinutes));
-    sendOtp(user.getEmail(), user.getLastName(), otp.code(), ttlMinutes);
     user.setOtpSecret(otp.hash());
     user.setOtpExpiresAt(otp.expiresAt());
     userRepository.save(user);
@@ -251,8 +255,26 @@ public class UserService {
             .roleType(user.getRoleType())
             .build();
     keycloakService.createUser(keycloakUser);
+    sendSignUpOtpOrRemoveKeycloakUser(user, otp.code());
     AuditLog.afterCommit(() -> log.info("User {} signed up", user.getId()));
     return user;
+  }
+
+  /**
+   * Mails the verification code of a new user. If that fails, the user's Keycloak account is
+   * removed again, since the database changes are rolled back, and the mail failure is rethrown.
+   */
+  private void sendSignUpOtpOrRemoveKeycloakUser(User user, String otpCode) {
+    try {
+      sendOtp(user.getEmail(), user.getLastName(), otpCode, ttlMinutes);
+    } catch (RuntimeException mailFailure) {
+      try {
+        keycloakService.removeUser(user.getUsername());
+      } catch (RuntimeException removalFailure) {
+        mailFailure.addSuppressed(removalFailure);
+      }
+      throw mailFailure;
+    }
   }
 
   /**
@@ -387,6 +409,20 @@ public class UserService {
 
     if (existsInDb || existsInKeycloak) {
       throw new EmailExistsException(email);
+    }
+  }
+
+  /**
+   * Checks if a user with the given username already exists in either the application database or
+   * Keycloak. Removed users count too, since Keycloak keeps their accounts.
+   *
+   * @param username the username to check for existence
+   * @throws UsernameExistsException if the username already exists in either system
+   */
+  public void checkUsernameExistsOrThrow(String username) {
+    if (userRepository.existsByUsernameIgnoreCase(username)
+        || Boolean.TRUE.equals(keycloakService.existUser(username))) {
+      throw new UsernameExistsException(username);
     }
   }
 

@@ -649,6 +649,26 @@ public class GlobalExceptionHandlerController {
   }
 
   /**
+   * Handles {@link UsernameExistsException} thrown when a user signs up with a username that is
+   * already taken. Responds with HTTP 409 (Conflict).
+   *
+   * @param ex the thrown {@code UsernameExistsException}
+   * @param handlerMethod the controller method where the exception was raised
+   * @param request the current {@code ServletWebRequest}
+   * @return an {@code ErrorResponse} naming the taken username
+   */
+  @ExceptionHandler(value = UsernameExistsException.class)
+  @ResponseStatus(HttpStatus.CONFLICT)
+  @ResponseBody
+  public ErrorResponse usernameExistsException(
+      UsernameExistsException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
+    return ErrorResponse.builder()
+        .message(Objects.requireNonNull(ex.getMessage()))
+        .path(getPath(request))
+        .build();
+  }
+
+  /**
    * Handles bad request exceptions from HTTP client operations.
    *
    * @param ex the caught BadRequest exception
