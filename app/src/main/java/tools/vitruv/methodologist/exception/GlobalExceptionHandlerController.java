@@ -64,51 +64,142 @@ public class GlobalExceptionHandlerController {
       "An unexpected error occurred. Please try again later.";
 
   /**
-   * Handles {@link ValidationCodeNotExpiredYetException} thrown when a previously issued
-   * validation/verification code is still valid and a new one cannot be generated yet.
+   * Handles client mistakes that are reported with the exception message and no error code:
    *
-   * <p>Responds with HTTP 400 (Bad Request) and returns an {@link ErrorResponse} containing: - the
-   * exception message as the client-facing message - the request path where the error occurred
+   * <ul>
+   *   <li>{@link ValidationCodeNotExpiredYetException} — a previously issued validation code is
+   *       still valid, so a new one cannot be generated yet
+   *   <li>{@link ValidationCodeExpiredException} — a validation or verification code has expired
+   *   <li>{@link OwnerCannotAddSelfAsMemberException} — an owner tries to add themselves as a
+   *       member of a VSUM
+   *   <li>{@link OwnerRoleRemovalException} — the OWNER role of a VSUM is to be removed
+   *   <li>{@link DuplicateVsumMembershipException} — the user is already a member of the VSUM
+   *   <li>{@link MetaModelUsedInVsumException} — the metamodel is still in use by a VSUM
+   *   <li>{@link MetaModelRelationCreationException} — a coarse or fine-granular meta-model
+   *       relation cannot be created or updated
+   *   <li>{@link LowCodeTemplateException} — a FreeMarker reaction template cannot be loaded or
+   *       applied
+   *   <li>{@link UtilityMethodValidationException} — a utility method cannot be saved or deleted
+   *   <li>{@link InvalidLayoutException} — a VSUM layout is not a JSON object or is too large
+   * </ul>
    *
-   * @param ex the thrown {@link ValidationCodeNotExpiredYetException}
+   * <p>Responds with HTTP 400 (Bad Request) and an {@link ErrorResponse} containing the exception
+   * message and the request path.
+   *
+   * @param ex the thrown exception
    * @param handlerMethod the controller method where the exception originated
    * @param request the current {@link ServletWebRequest} providing request context
    * @return an {@link ErrorResponse} with the exception message and request path
    */
-  @ExceptionHandler(value = ValidationCodeNotExpiredYetException.class)
+  @ExceptionHandler(
+      value = {
+        ValidationCodeNotExpiredYetException.class,
+        ValidationCodeExpiredException.class,
+        OwnerCannotAddSelfAsMemberException.class,
+        OwnerRoleRemovalException.class,
+        DuplicateVsumMembershipException.class,
+        MetaModelUsedInVsumException.class,
+        MetaModelRelationCreationException.class,
+        LowCodeTemplateException.class,
+        UtilityMethodValidationException.class,
+        InvalidLayoutException.class
+      })
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   @ResponseBody
-  public ErrorResponse validationCodeNotExpiredYetException(
-      ValidationCodeNotExpiredYetException ex,
-      HandlerMethod handlerMethod,
-      ServletWebRequest request) {
+  public ErrorResponse badRequestWithMessageException(
+      RuntimeException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
+    return messageResponse(ex, request);
+  }
+
+  /**
+   * Handles server-side failures that are reported with the exception message and no error code:
+   *
+   * <ul>
+   *   <li>{@link BuildArtifactCreationException} — creating the build artifact fails
+   *   <li>{@link CLIExecuteException} — executing the external Vitruv-CLI fails
+   *   <li>{@link FileHashingException} — computing a file's SHA-256 fails
+   * </ul>
+   *
+   * <p>Logs the failure at ERROR with its stack trace and responds with HTTP 500 (Internal Server
+   * Error) and an {@link ErrorResponse} containing the exception message and the request path.
+   *
+   * @param ex the thrown exception
+   * @param handlerMethod the controller method where the exception originated
+   * @param request the current {@link ServletWebRequest} providing request context
+   * @return an {@link ErrorResponse} with the failure message and request path
+   */
+  @ExceptionHandler(
+      value = {
+        BuildArtifactCreationException.class,
+        CLIExecuteException.class,
+        FileHashingException.class
+      })
+  @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+  @ResponseBody
+  public ErrorResponse serverFailureWithMessageException(
+      RuntimeException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
+    logServerError(ex, handlerMethod);
+    return messageResponse(ex, request);
+  }
+
+  /**
+   * Handles bad request exceptions from HTTP client and JAX-RS operations:
+   *
+   * <ul>
+   *   <li>{@link HttpClientErrorException.BadRequest}
+   *   <li>{@link BadRequestException}
+   * </ul>
+   *
+   * <p>Responds with HTTP 400 (Bad Request) and an {@link ErrorResponse} containing the {@code
+   * BAD_REQUEST_ERROR} code, the exception message and the request path.
+   *
+   * @param ex the caught bad request exception
+   * @param handlerMethod the handler method that threw the exception
+   * @param request the current web request
+   * @return ErrorResponse with bad request details
+   */
+  @ExceptionHandler(value = {HttpClientErrorException.BadRequest.class, BadRequestException.class})
+  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  @ResponseBody
+  public ErrorResponse badRequestException(
+      RuntimeException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
+    logClientError(ex, handlerMethod);
     return ErrorResponse.builder()
+        .error(BAD_REQUEST_ERROR)
         .message(Objects.requireNonNull(ex.getMessage()))
         .path(getPath(request))
         .build();
   }
 
   /**
-   * Handles {@link ValidationCodeExpiredException} thrown when a validation or verification code
-   * has expired (for example during email or token verification).
+   * Handles requests that conflict with the current state:
    *
-   * <p>Responds with HTTP 400 (Bad Request) and returns an {@link ErrorResponse} containing: - the
-   * exception message as the client-facing message - the request path where the error occurred
+   * <ul>
+   *   <li>{@link PublishInProgressException} — a VSUM is published while an earlier publish of it
+   *       is still building
+   *   <li>{@link EmailExistsException} — the email address is already registered
+   *   <li>{@link UsernameExistsException} — the username is already taken
+   * </ul>
    *
-   * @param ex the thrown {@link ValidationCodeExpiredException}
-   * @param handlerMethod the controller method where the exception originated
-   * @param request the current {@link ServletWebRequest} providing request context
-   * @return an {@link ErrorResponse} with the exception message and request path
+   * <p>Responds with HTTP 409 (Conflict) and an {@link ErrorResponse} containing the exception
+   * message and the request path.
+   *
+   * @param ex the thrown exception
+   * @param handlerMethod the controller method where the exception was raised
+   * @param request the current {@code ServletWebRequest}
+   * @return a standardized {@code ErrorResponse} describing the conflict
    */
-  @ExceptionHandler(value = ValidationCodeExpiredException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
+  @ExceptionHandler(
+      value = {
+        PublishInProgressException.class,
+        EmailExistsException.class,
+        UsernameExistsException.class
+      })
+  @ResponseStatus(HttpStatus.CONFLICT)
   @ResponseBody
-  public ErrorResponse validationCodeExpiredException(
-      ValidationCodeExpiredException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
+  public ErrorResponse conflictException(
+      RuntimeException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
+    return messageResponse(ex, request);
   }
 
   /**
@@ -136,53 +227,6 @@ public class GlobalExceptionHandlerController {
   }
 
   /**
-   * Handles {@link BuildArtifactCreationException} thrown when creating the build artifact fails.
-   *
-   * <p>Responds with HTTP 500 (Internal Server Error) and returns a standardized {@link
-   * ErrorResponse} containing the exception message and the request path.
-   *
-   * @param ex the thrown {@link BuildArtifactCreationException}
-   * @param handlerMethod the controller method where the exception originated
-   * @param request the current {@link ServletWebRequest} providing request context
-   * @return an {@link ErrorResponse} with the failure message and request path
-   */
-  @ExceptionHandler(value = BuildArtifactCreationException.class)
-  @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-  @ResponseBody
-  public ErrorResponse buildArtifactCreationException(
-      BuildArtifactCreationException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    logServerError(ex, handlerMethod);
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link CLIExecuteException} thrown when execution of the external Vitruv-CLI fails (for
-   * example an I/O error or an interruption while running the process).
-   *
-   * <p>Responds with HTTP 500 (Internal Server Error) and returns a standardized {@link
-   * ErrorResponse} containing the exception message and the request path.
-   *
-   * @param ex the {@code CLIExecuteException} that was thrown
-   * @param handlerMethod the controller method where the exception originated
-   * @param request the current {@link ServletWebRequest} providing request context
-   * @return an {@link ErrorResponse} with the failure message and request path
-   */
-  @ExceptionHandler(value = CLIExecuteException.class)
-  @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-  @ResponseBody
-  public ErrorResponse cliExecuteException(
-      CLIExecuteException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    logServerError(ex, handlerMethod);
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
    * Handles {@link VsumBuildingException} thrown during a VSUM build operation.
    *
    * <p>Responds with HTTP 400 (Bad Request) and a standardized {@link ErrorResponse} containing the
@@ -200,94 +244,6 @@ public class GlobalExceptionHandlerController {
       VsumBuildingException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
     return ErrorResponse.builder()
         .error(VsumBuildingException.ERROR_TEMPLATE)
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link PublishInProgressException} thrown when a VSUM is published while an earlier
-   * publish of it is still building.
-   *
-   * <p>Responds with HTTP 409 (Conflict) and returns an {@link ErrorResponse} containing the
-   * exception message and the request path.
-   *
-   * @param ex the thrown {@code PublishInProgressException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the conflict
-   */
-  @ExceptionHandler(value = PublishInProgressException.class)
-  @ResponseStatus(HttpStatus.CONFLICT)
-  @ResponseBody
-  public ErrorResponse publishInProgressException(
-      PublishInProgressException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link OwnerCannotAddSelfAsMemberException} thrown when an owner attempts to add
-   * themselves as a member to a VSUM. Returns an {@link ErrorResponse} with HTTP 400 (Bad Request)
-   * status, including the error message and request path.
-   *
-   * @param ex the thrown {@code OwnerCannotAddSelfAsMemberException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the forbidden self-add operation
-   */
-  @ExceptionHandler(value = OwnerCannotAddSelfAsMemberException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse ownerCannotAddSelfAsMemberException(
-      OwnerCannotAddSelfAsMemberException ex,
-      HandlerMethod handlerMethod,
-      ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link OwnerRoleRemovalException} thrown when an attempt is made to remove the OWNER
-   * role from a VSUM. Returns an {@link ErrorResponse} with HTTP 400 (Bad Request) status,
-   * including the error message and request path.
-   *
-   * @param ex the thrown {@code OwnerRoleRemovalException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the forbidden owner role removal
-   */
-  @ExceptionHandler(value = OwnerRoleRemovalException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse ownerRoleRemovalException(
-      OwnerRoleRemovalException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link DuplicateVsumMembershipException} thrown when attempting to add a user who is
-   * already a member of a VSUM. Returns an {@link ErrorResponse} with HTTP 400 (Bad Request)
-   * status, including the error message and request path.
-   *
-   * @param ex the thrown {@code VsumUserAlreadyMemberException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the duplicate membership error
-   */
-  @ExceptionHandler(value = DuplicateVsumMembershipException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse duplicateVsumMembershipException(
-      DuplicateVsumMembershipException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
         .message(Objects.requireNonNull(ex.getMessage()))
         .path(getPath(request))
         .build();
@@ -332,28 +288,6 @@ public class GlobalExceptionHandlerController {
   @ResponseBody
   public ErrorResponse ownerRequiredException(
       OwnerRequiredException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link FileHashingException} thrown when computing a file's SHA-256 fails. Returns an
-   * {@link ErrorResponse} with HTTP 500 (Internal Server Error), including the error code, message,
-   * and request path.
-   *
-   * @param ex the thrown {@code FileHashingException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the hashing failure
-   */
-  @ExceptionHandler(value = FileHashingException.class)
-  @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-  @ResponseBody
-  public ErrorResponse fileHashingException(
-      FileHashingException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    logServerError(ex, handlerMethod);
     return ErrorResponse.builder()
         .message(Objects.requireNonNull(ex.getMessage()))
         .path(getPath(request))
@@ -422,122 +356,6 @@ public class GlobalExceptionHandlerController {
       ServletWebRequest request) {
     return ErrorResponse.builder()
         .error(UserAlreadyExistInVsumWithSameRoleException.MESSAGE_TEMPLATE)
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link MetaModelUsedInVsumException} thrown when a metamodel is in use by a VSUM.
-   * Returns an {@link ErrorResponse} with HTTP 400 (Bad Request) status, including the error
-   * message and request path.
-   *
-   * @param ex the thrown {@code MetaModelUsingInVsumException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return an {@code ErrorResponse} describing the conflict
-   */
-  @ExceptionHandler(value = MetaModelUsedInVsumException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse metaModelUsedInVsumException(
-      MetaModelUsedInVsumException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link MetaModelRelationCreationException} thrown when a coarse or fine-granular
-   * meta-model relation cannot be created or updated (for example because neither a reaction file
-   * nor a low-code template was provided).
-   *
-   * <p>Responds with HTTP 400 (Bad Request) and returns an {@link ErrorResponse} containing the
-   * exception message and the request path.
-   *
-   * @param ex the thrown {@code MetaModelRelationCreationException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the relation creation failure
-   */
-  @ExceptionHandler(value = MetaModelRelationCreationException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse metaModelRelationCreationException(
-      MetaModelRelationCreationException ex,
-      HandlerMethod handlerMethod,
-      ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link LowCodeTemplateException} thrown when a FreeMarker reaction template cannot be
-   * loaded or applied.
-   *
-   * <p>Responds with HTTP 400 (Bad Request) and returns an {@link ErrorResponse} containing the
-   * exception message and the request path.
-   *
-   * @param ex the thrown {@code LowCodeTemplateException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the template failure
-   */
-  @ExceptionHandler(value = LowCodeTemplateException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse lowCodeTemplateException(
-      LowCodeTemplateException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link UtilityMethodValidationException} thrown when a utility method cannot be saved
-   * or deleted.
-   *
-   * <p>Responds with HTTP 400 (Bad Request) and returns an {@link ErrorResponse} containing the
-   * exception message and the request path.
-   *
-   * @param ex the thrown {@code UtilityMethodValidationException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the problem
-   */
-  @ExceptionHandler(value = UtilityMethodValidationException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse utilityMethodValidationException(
-      UtilityMethodValidationException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles {@link InvalidLayoutException} thrown when a VSUM layout is not a JSON object or is too
-   * large.
-   *
-   * <p>Responds with HTTP 400 (Bad Request) and returns an {@link ErrorResponse} containing the
-   * exception message and the request path.
-   *
-   * @param ex the thrown {@code InvalidLayoutException}
-   * @param handlerMethod the controller method where the exception was raised
-   * @param request the current {@code ServletWebRequest}
-   * @return a standardized {@code ErrorResponse} describing the problem
-   */
-  @ExceptionHandler(value = InvalidLayoutException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse invalidLayoutException(
-      InvalidLayoutException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder()
         .message(Objects.requireNonNull(ex.getMessage()))
         .path(getPath(request))
         .build();
@@ -628,65 +446,6 @@ public class GlobalExceptionHandlerController {
       UnauthorizedException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
     return ErrorResponse.builder()
         .error(UnauthorizedException.MESSAGE_TEMPLATE)
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles conflict exceptions related to user operations.
-   *
-   * @param ex the caught ConflictException
-   * @param handlerMethod the handler method that threw the exception
-   * @param request the current web request
-   * @return ErrorResponse with conflict details
-   */
-  @ExceptionHandler(value = EmailExistsException.class)
-  @ResponseStatus(HttpStatus.CONFLICT)
-  public ErrorResponse emailExistsException(
-      EmailExistsException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    return ErrorResponse.builder().message(ex.getMessage()).path(getPath(request)).build();
-  }
-
-  /**
-   * Handles bad request exceptions from HTTP client operations.
-   *
-   * @param ex the caught BadRequest exception
-   * @param handlerMethod the handler method that threw the exception
-   * @param request the current web request
-   * @return ErrorResponse with bad request details
-   */
-  @ExceptionHandler(value = HttpClientErrorException.BadRequest.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse badRequestException(
-      HttpClientErrorException.BadRequest ex,
-      HandlerMethod handlerMethod,
-      ServletWebRequest request) {
-    logClientError(ex, handlerMethod);
-    return ErrorResponse.builder()
-        .error(BAD_REQUEST_ERROR)
-        .message(Objects.requireNonNull(ex.getMessage()))
-        .path(getPath(request))
-        .build();
-  }
-
-  /**
-   * Handles bad request exceptions from JAX-RS operations.
-   *
-   * @param ex the caught BadRequest exception
-   * @param handlerMethod the handler method that threw the exception
-   * @param request the current web request
-   * @return ErrorResponse with bad request details
-   */
-  @ExceptionHandler(value = BadRequestException.class)
-  @ResponseStatus(HttpStatus.BAD_REQUEST)
-  @ResponseBody
-  public ErrorResponse badRequestException(
-      BadRequestException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    logClientError(ex, handlerMethod);
-    return ErrorResponse.builder()
-        .error(BAD_REQUEST_ERROR)
         .message(Objects.requireNonNull(ex.getMessage()))
         .path(getPath(request))
         .build();
@@ -866,8 +625,7 @@ public class GlobalExceptionHandlerController {
    * metamodel) are reported as {@code 400 Bad Request}; failures and outages as {@code 502 Bad
    * Gateway}. The error code and problems of the setup-service are passed on, so that clients can
    * tell faulty uploads from an unavailable build environment and show where the uploads are wrong.
-   * Rejections and the failures of finished builds, which the build logged already, are logged at
-   * DEBUG only.
+   * Rejections are logged at DEBUG only.
    *
    * @param ex the caught SetupServiceException
    * @param handlerMethod the handler method that threw the exception
@@ -877,7 +635,7 @@ public class GlobalExceptionHandlerController {
   @ExceptionHandler(value = SetupServiceException.class)
   public ResponseEntity<ErrorResponse> setupServiceException(
       SetupServiceException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    if (ex.isRejectedBySetupService() || ex instanceof StoredBuildFailureException) {
+    if (ex.isRejectedBySetupService()) {
       logClientError(ex, handlerMethod);
     } else {
       logServerError(ex, handlerMethod);
@@ -1036,6 +794,20 @@ public class GlobalExceptionHandlerController {
     return handlerMethod == null
         ? UNKNOWN
         : handlerMethod.getMethod().getDeclaringClass().getSimpleName();
+  }
+
+  /**
+   * Builds an {@link ErrorResponse} carrying only the exception message and the request path.
+   *
+   * @param ex the handled exception, whose message must not be {@code null}
+   * @param request the current web request
+   * @return the error response
+   */
+  private ErrorResponse messageResponse(RuntimeException ex, ServletWebRequest request) {
+    return ErrorResponse.builder()
+        .message(Objects.requireNonNull(ex.getMessage()))
+        .path(getPath(request))
+        .build();
   }
 
   /**

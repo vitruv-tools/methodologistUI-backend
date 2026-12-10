@@ -1,10 +1,10 @@
 package tools.vitruv.methodologist.user.service;
 
+import static tools.vitruv.methodologist.messages.Error.KEYCLOAK_USER_REJECTED_ERROR;
 import static tools.vitruv.methodologist.messages.Error.USER_EMAIL_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Error.USER_WRONG_PASSWORD_ERROR;
 
 import jakarta.ws.rs.BadRequestException;
-import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotAuthorizedException;
 import jakarta.ws.rs.ProcessingException;
 import jakarta.ws.rs.WebApplicationException;
@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UncheckedRuntimeException;
+import tools.vitruv.methodologist.exception.UsernameExistsException;
 import tools.vitruv.methodologist.user.controller.dto.KeycloakUser;
 
 /**
@@ -115,7 +116,10 @@ public class KeycloakService {
    * Creates a new user in Keycloak with the specified details and assigns roles.
    *
    * @param keycloakUser the user details to create
-   * @throws jakarta.ws.rs.ClientErrorException if user creation fails
+   * @throws UsernameExistsException if Keycloak already has a user with this username; the email is
+   *     checked before, so a conflict means the username
+   * @throws BadRequestException if Keycloak rejects the user details, e.g. an invalid username
+   * @throws WebApplicationException if Keycloak fails to create the user for another reason
    */
   @Transactional
   public void createUser(KeycloakUser keycloakUser) {
@@ -125,7 +129,7 @@ public class KeycloakService {
         keycloakGateway.createUser(userRepresentation);
     if (creationResult.status() != HttpStatus.CREATED.value()) {
       log.warn("Keycloak refused to create a user with status {}", creationResult.status());
-      throw new ClientErrorException(creationResult.reasonPhrase(), creationResult.status());
+      throw creationFailure(creationResult, keycloakUser.getUsername());
     }
 
     /* assign role user to the new user in keycloak, if not remove the created user */
@@ -138,6 +142,22 @@ public class KeycloakService {
       removeUser(userName);
       throw any;
     }
+  }
+
+  /**
+   * The exception for a user Keycloak did not create: a conflict and other client errors become 4xx
+   * responses, anything else stays a server error.
+   */
+  private static RuntimeException creationFailure(
+      KeycloakGateway.UserCreationResult creationResult, String username) {
+    final HttpStatus status = HttpStatus.resolve(creationResult.status());
+    if (status == HttpStatus.CONFLICT) {
+      return new UsernameExistsException(username);
+    }
+    if (status != null && status.is4xxClientError()) {
+      return new BadRequestException(KEYCLOAK_USER_REJECTED_ERROR);
+    }
+    return new WebApplicationException(creationResult.reasonPhrase(), creationResult.status());
   }
 
   /**

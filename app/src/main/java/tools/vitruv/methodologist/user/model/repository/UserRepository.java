@@ -35,6 +35,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
   Optional<User> findByEmailIgnoreCase(String email);
 
   /**
+   * Checks whether a user with the given username exists, ignoring case sensitivity. Removed users
+   * count too, since Keycloak keeps their accounts.
+   *
+   * @param username the username to search for
+   * @return {@code true} if a user with this username exists
+   */
+  boolean existsByUsernameIgnoreCase(String username);
+
+  /**
    * Retrieves a non-deleted user by their email address, ignoring case sensitivity. Only returns
    * users where removedAt is null.
    *

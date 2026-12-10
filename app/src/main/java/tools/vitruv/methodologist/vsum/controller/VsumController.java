@@ -1,6 +1,5 @@
 package tools.vitruv.methodologist.vsum.controller;
 
-import static tools.vitruv.methodologist.messages.Message.VSUM_BUILD_WAS_SUCCESSFULLY;
 import static tools.vitruv.methodologist.messages.Message.VSUM_CREATED_SUCCESSFULLY;
 import static tools.vitruv.methodologist.messages.Message.VSUM_DELETED_PERMANENTLY_SUCCESSFULLY;
 import static tools.vitruv.methodologist.messages.Message.VSUM_RECOVERY_WAS_SUCCESSFULLY;
@@ -12,10 +11,6 @@ import java.util.List;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -34,10 +29,8 @@ import tools.vitruv.methodologist.vsum.controller.dto.request.VsumMetaModelNameP
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPutRequest;
-import tools.vitruv.methodologist.vsum.controller.dto.response.VsumBuildCheckResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumResponse;
-import tools.vitruv.methodologist.vsum.service.VsumDeploymentBundleService;
 import tools.vitruv.methodologist.vsum.service.VsumService;
 
 /**
@@ -48,21 +41,15 @@ import tools.vitruv.methodologist.vsum.service.VsumService;
 @RequestMapping("/api/")
 @Validated
 public class VsumController {
-  private static final MediaType APPLICATION_ZIP = MediaType.parseMediaType("application/zip");
-
   private final VsumService vsumService;
-  private final VsumDeploymentBundleService vsumDeploymentBundleService;
 
   /**
    * Constructs a new VSUM controller with the required service dependencies.
    *
    * @param vsumService the service component for VSUM operations
-   * @param vsumDeploymentBundleService the service component packaging deployment bundles
    */
-  public VsumController(
-      VsumService vsumService, VsumDeploymentBundleService vsumDeploymentBundleService) {
+  public VsumController(VsumService vsumService) {
     this.vsumService = vsumService;
-    this.vsumDeploymentBundleService = vsumDeploymentBundleService;
   }
 
   /**
@@ -308,100 +295,5 @@ public class VsumController {
     String callerEmail = authentication.getParsedToken().getEmail();
     vsumService.recovery(callerEmail, id);
     return ResponseTemplateDto.<Void>builder().message(VSUM_RECOVERY_WAS_SUCCESSFULLY).build();
-  }
-
-  /**
-   * Triggers the VSUM build process for the given VSUM.
-   *
-   * <p>This endpoint validates the caller's access to the VSUM and starts the Vitruv build
-   * pipeline. The build is executed synchronously and will fail fast if the configuration or CLI
-   * execution is invalid.
-   *
-   * <p>No build artifact is returned by this endpoint. Use {@code GET
-   * /v1/vsums/{id}/build/artifact} to download the generated build output.
-   *
-   * @param authentication the authenticated Keycloak principal
-   * @param id the identifier of the VSUM to build
-   * @return a response indicating that the build completed successfully, listing the constraint
-   *     rule sets built into the VSUM
-   * @throws AccessDeniedException if the caller has no access to the VSUM
-   * @throws VsumBuildingException if the build fails
-   * @deprecated builds are asynchronous now; use {@code POST /v1/vsums/{id}/builds} and poll the
-   *     returned build (see {@link VsumBuildController}). This endpoint blocks until the build
-   *     finishes and is kept for existing clients.
-   */
-  @Deprecated(since = "334")
-  @GetMapping("/v1/vsums/{id}/build/check")
-  @PreAuthorize("hasRole('user')")
-  public ResponseTemplateDto<VsumBuildCheckResponse> buildOrThrow(
-      KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    return ResponseTemplateDto.<VsumBuildCheckResponse>builder()
-        .data(vsumService.checkBuild(callerEmail, id))
-        .message(VSUM_BUILD_WAS_SUCCESSFULLY)
-        .build();
-  }
-
-  /**
-   * Builds the VSUM via the setup-service and returns the generated fat JAR as a downloadable file.
-   *
-   * @param authentication the authenticated Keycloak principal
-   * @param id the identifier of the VSUM to build
-   * @return the VSUM fat JAR build artifact
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the setup-service call
-   *     fails
-   * @deprecated builds are asynchronous now; use {@code POST /v1/vsums/{id}/builds} and download
-   *     {@code /builds/{buildId}/artifact} (see {@link VsumBuildController}). This endpoint blocks
-   *     until the build finishes and is kept for existing clients.
-   */
-  @Deprecated(since = "334")
-  @GetMapping("/v1/vsums/{id}/build/artifact")
-  @PreAuthorize("hasRole('user')")
-  public ResponseEntity<byte[]> buildAndDownload(
-      KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-
-    byte[] jar = vsumService.getJarfat(callerEmail, id);
-
-    HttpHeaders headers = new HttpHeaders();
-    headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);
-    headers.setContentDisposition(ContentDisposition.attachment().filename("vsum.jar").build());
-
-    return ResponseEntity.ok().headers(headers).body(jar);
-  }
-
-  /**
-   * Builds the VSUM and returns a ready-to-run deployment bundle as a downloadable ZIP archive.
-   *
-   * <p>The archive contains the generated fat JAR together with the launcher scripts and
-   * documentation of the {@code deployment} resource package, so that the user can start the
-   * application locally right after extracting it.
-   *
-   * @param authentication the authenticated Keycloak principal
-   * @param id the identifier of the VSUM to build
-   * @return the deployment bundle as a ZIP archive
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the setup-service call
-   *     fails
-   * @throws tools.vitruv.methodologist.exception.BuildArtifactCreationException if the archive
-   *     cannot be assembled
-   * @deprecated builds are asynchronous now; use {@code POST /v1/vsums/{id}/builds} and download
-   *     {@code /builds/{buildId}/bundle} (see {@link VsumBuildController}). This endpoint blocks
-   *     until the build finishes and is kept for existing clients.
-   */
-  @Deprecated(since = "334")
-  @GetMapping("/v1/vsums/{id}/build/bundle")
-  @PreAuthorize("hasRole('user')")
-  public ResponseEntity<byte[]> buildAndDownloadBundle(
-      KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-
-    byte[] bundle = vsumDeploymentBundleService.createDeploymentBundle(callerEmail, id);
-
-    HttpHeaders headers = new HttpHeaders();
-    headers.setContentType(APPLICATION_ZIP);
-    headers.setContentDisposition(
-        ContentDisposition.attachment().filename("vsum-deployment.zip").build());
-
-    return ResponseEntity.ok().headers(headers).body(bundle);
   }
 }

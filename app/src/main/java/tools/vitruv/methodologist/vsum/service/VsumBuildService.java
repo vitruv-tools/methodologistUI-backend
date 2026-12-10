@@ -4,7 +4,6 @@ import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCES
 import static tools.vitruv.methodologist.messages.Error.VSUM_BUILD_ARTIFACT_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Error.VSUM_BUILD_ID_NOT_FOUND_ERROR;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
@@ -33,7 +32,6 @@ import tools.vitruv.methodologist.config.VsumBuildProperties;
 import tools.vitruv.methodologist.exception.BuildProblem;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.SetupServiceException;
-import tools.vitruv.methodologist.exception.StoredBuildFailureException;
 import tools.vitruv.methodologist.exception.VsumBuildingException;
 import tools.vitruv.methodologist.general.FileEnumType;
 import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
@@ -78,8 +76,6 @@ public class VsumBuildService {
   static final String ARTIFACT_CONTENT_TYPE = "application/java-archive";
   static final String QUEUE_FULL_ERROR = "Too many builds are waiting, please try again later.";
   static final String RESTART_ERROR = "The build was interrupted by a restart of the backend.";
-  static final String TIMEOUT_ERROR = "The build did not finish within %d seconds.";
-  static final String BUILD_FAILED_ERROR = "The build failed.";
 
   private static final Set<VsumBuildStatus> IN_FLIGHT =
       EnumSet.of(VsumBuildStatus.QUEUED, VsumBuildStatus.RUNNING);
@@ -109,7 +105,7 @@ public class VsumBuildService {
    * @param inputCollector collects and fingerprints the files a VSUM is built from
    * @param setupServiceApiHandler runs the actual build
    * @param vsumBuildMapper converts builds into responses
-   * @param properties pool, queue, retention and wait settings
+   * @param properties pool, queue and retention settings
    * @param executor runs builds in the background
    * @param transactionManager used for the explicit transactions around each build step
    * @param applicationEventPublisher announces the end of a publish
@@ -204,54 +200,6 @@ public class VsumBuildService {
       submit(request.build().getId());
     }
     return request;
-  }
-
-  /**
-   * Requests a build (reusing an up-to-date one if possible), waits for it to finish and returns
-   * the built JAR. This is what the synchronous download endpoints use.
-   *
-   * @throws SetupServiceException if the build failed, with the error code and problems the
-   *     setup-service reported for it
-   * @throws VsumBuildingException if the build did not finish within the configured wait timeout
-   */
-  public byte[] buildAndWait(String callerEmail, Long vsumId) {
-    return artifactBytes(buildAndAwaitSuccess(callerEmail, vsumId));
-  }
-
-  /**
-   * Builds the VSUM like {@link #buildAndWait} and reports the constraint rule sets it was built
-   * with. The rule sets are only known if the VSUM's inputs did not change since the build: the
-   * fingerprint of the current inputs, which covers name and content of every rule set, must equal
-   * the fingerprint of the build.
-   *
-   * @return the names of the rule sets built into the VSUM, or empty if the inputs changed
-   * @throws SetupServiceException if the build failed
-   */
-  public Optional<List<String>> buildAndFindConstraintRuleSets(String callerEmail, Long vsumId) {
-    Long buildId = buildAndAwaitSuccess(callerEmail, vsumId);
-    return transactionTemplate.execute(
-        status -> {
-          Vsum vsum = findMember(callerEmail, vsumId).getVsum();
-          String builtFingerprint =
-              vsumBuildRepository.findById(buildId).map(VsumBuild::getFingerprint).orElse(null);
-          try {
-            if (!inputCollector.collect(vsum).fingerprint().equals(builtFingerprint)) {
-              return Optional.empty();
-            }
-          } catch (NotFoundException inputsRemoved) {
-            return Optional.empty();
-          }
-          return Optional.of(inputCollector.collectConstraintRuleSetNames(vsum));
-        });
-  }
-
-  /** Requests a build of the VSUM, waits for it and returns its id if it succeeded. */
-  private Long buildAndAwaitSuccess(String callerEmail, Long vsumId) {
-    Long buildId = requestBuild(callerEmail, vsumId, false).build().getId();
-    if (awaitCompletion(buildId) != VsumBuildStatus.SUCCEEDED) {
-      throw buildFailure(buildId);
-    }
-    return buildId;
   }
 
   /**
@@ -645,56 +593,6 @@ public class VsumBuildService {
     }
   }
 
-  /**
-   * Waits until the build has finished and returns its final status.
-   *
-   * <p>The status is read with {@link VsumBuildRepository#findStatusById} rather than {@code
-   * findById}: the request still holds the build in its persistence context and would otherwise
-   * never see the status the build worker writes.
-   */
-  private VsumBuildStatus awaitCompletion(Long buildId) {
-    long timeoutSeconds = properties.getWaitTimeoutSeconds();
-    Instant deadline = Instant.now().plus(Duration.ofSeconds(timeoutSeconds));
-    while (true) {
-      VsumBuildStatus status =
-          vsumBuildRepository
-              .findStatusById(buildId)
-              .orElseThrow(() -> new NotFoundException(VSUM_BUILD_ID_NOT_FOUND_ERROR));
-      if (status.isTerminal()) {
-        return status;
-      }
-      if (!Instant.now().isBefore(deadline)) {
-        throw new VsumBuildingException(String.format(TIMEOUT_ERROR, timeoutSeconds));
-      }
-      sleep(properties.getPollIntervalMillis());
-    }
-  }
-
-  /**
-   * Creates the exception reporting a failed build, with the error code and problems stored for it,
-   * read with {@link VsumBuildRepository#findFailureById} for the reason given at {@link
-   * #awaitCompletion}.
-   */
-  private SetupServiceException buildFailure(Long buildId) {
-    return vsumBuildRepository
-        .findFailureById(buildId)
-        .map(
-            failure ->
-                new StoredBuildFailureException(
-                    Objects.requireNonNullElse(failure.getErrorMessage(), BUILD_FAILED_ERROR),
-                    failure.getErrorCode(),
-                    failure.getProblems()))
-        .orElseGet(() -> new StoredBuildFailureException(BUILD_FAILED_ERROR, null, null));
-  }
-
-  private byte[] artifactBytes(Long buildId) {
-    return transactionTemplate.execute(
-        status ->
-            vsumBuildRepository
-                .findArtifactDataById(buildId)
-                .orElseThrow(() -> new NotFoundException(VSUM_BUILD_ARTIFACT_NOT_FOUND_ERROR)));
-  }
-
   private VsumBuild findBuildEntity(String callerEmail, Long vsumId, Long buildId) {
     Vsum vsum = findMember(callerEmail, vsumId).getVsum();
     return vsumBuildRepository
@@ -742,15 +640,6 @@ public class VsumBuildService {
       for (FileStorage file : files) {
         file.getData();
       }
-    }
-  }
-
-  private static void sleep(long millis) {
-    try {
-      Thread.sleep(millis);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      throw new VsumBuildingException("Interrupted while waiting for the build.");
     }
   }
 }

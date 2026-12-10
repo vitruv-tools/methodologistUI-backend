@@ -59,4 +59,6 @@ public class Error {
   public static final String LSP_PROCESS_WAIT_ERROR = "Failed to wait for LSP process to exit";
   public static final String LAYOUT_MUST_BE_JSON_OBJECT_ERROR = "The layout must be a JSON object";
   public static final String LAYOUT_TOO_LARGE_ERROR = "The layout must not be larger than 1 MB";
+  public static final String KEYCLOAK_USER_REJECTED_ERROR =
+      "The username or email is not accepted. Please check them and try again.";
 }
