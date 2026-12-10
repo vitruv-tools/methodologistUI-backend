@@ -11,9 +11,11 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import jakarta.ws.rs.BadRequestException;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +24,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -34,7 +37,9 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.multipart.MultipartFile;
+import org.xml.sax.SAXException;
 
 /**
  * Checks the status codes and error bodies the {@link GlobalExceptionHandlerController} produces
@@ -46,6 +51,31 @@ class GlobalExceptionHandlerControllerTest {
   private static final String RAW_DATABASE_MESSAGE =
       "ERROR: violation, Detail: Key (email)=(alice@example.com)";
   private static final String CONSTRAINT_NAME = "uk_user_email";
+
+  /** Exceptions thrown by {@code /test/thrown/{name}}, keyed by name. */
+  private static final Map<String, Supplier<RuntimeException>> THROWN =
+      Map.ofEntries(
+          Map.entry("validation-code-not-expired", ValidationCodeNotExpiredYetException::new),
+          Map.entry("validation-code-expired", ValidationCodeExpiredException::new),
+          Map.entry("owner-self-add", OwnerCannotAddSelfAsMemberException::new),
+          Map.entry("owner-role-removal", OwnerRoleRemovalException::new),
+          Map.entry("duplicate-membership", DuplicateVsumMembershipException::new),
+          Map.entry("meta-model-used", () -> new MetaModelUsedInVsumException("vsum-a")),
+          Map.entry(
+              "relation-creation", () -> new MetaModelRelationCreationException("no relation")),
+          Map.entry("no-template", NoTemplateProvidedException::new),
+          Map.entry("low-code-template", () -> new LowCodeTemplateException("bad template")),
+          Map.entry(
+              "utility-method", () -> new UtilityMethodValidationException("bad utility method")),
+          Map.entry("invalid-layout", () -> new InvalidLayoutException("layout too large")),
+          Map.entry("email-exists", () -> new EmailExistsException("alice@example.com")),
+          Map.entry(
+              "http-client-bad-request",
+              () ->
+                  HttpClientErrorException.create(
+                      HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders.EMPTY, null, null)),
+          Map.entry("jaxrs-bad-request", () -> new BadRequestException("bad input")),
+          Map.entry("invalid-ecore", () -> new InvalidEcoreException(new SAXException("broken"))));
 
   private MockMvc mockMvc;
 
@@ -172,10 +202,78 @@ class GlobalExceptionHandlerControllerTest {
         .andExpect(jsonPath("$.message").value("already publishing"));
   }
 
+  @Test
+  void usernameExists_isConflict() throws Exception {
+    mockMvc
+        .perform(get("/test/username-exists"))
+        .andExpect(status().isConflict())
+        .andExpect(
+            jsonPath("$.message")
+                .value(String.format(UsernameExistsException.MESSAGE_TEMPLATE, "alice")));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"/test/cli", "/test/build-artifact", "/test/file-hashing"})
   void serverSideFailures_areInternalServerError(String path) throws Exception {
-    mockMvc.perform(get(path)).andExpect(status().isInternalServerError());
+    mockMvc
+        .perform(get(path))
+        .andExpect(status().isInternalServerError())
+        .andExpect(jsonPath("$.error").doesNotExist())
+        .andExpect(jsonPath("$.message").isNotEmpty())
+        .andExpect(jsonPath("$.path").value(path));
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "validation-code-not-expired",
+        "validation-code-expired",
+        "owner-self-add",
+        "owner-role-removal",
+        "duplicate-membership",
+        "meta-model-used",
+        "relation-creation",
+        "no-template",
+        "low-code-template",
+        "utility-method",
+        "invalid-layout"
+      })
+  void clientMistakes_areBadRequestWithTheirMessage_andNotLogged(String name) throws Exception {
+    List<ILoggingEvent> events =
+        logsOf(
+            () ->
+                mockMvc
+                    .perform(get("/test/thrown/" + name))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error").doesNotExist())
+                    .andExpect(jsonPath("$.message").value(messageOf(name)))
+                    .andExpect(jsonPath("$.path").value("/test/thrown/" + name)));
+
+    assertThat(events).isEmpty();
+  }
+
+  @Test
+  void emailExists_isConflictWithItsMessage() throws Exception {
+    mockMvc
+        .perform(get("/test/thrown/email-exists"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.error").doesNotExist())
+        .andExpect(jsonPath("$.message").value(messageOf("email-exists")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"http-client-bad-request", "jaxrs-bad-request", "invalid-ecore"})
+  void badRequestExceptions_areBadRequest_andLoggedAtDebug(String name) throws Exception {
+    List<ILoggingEvent> events =
+        logsOf(
+            () ->
+                mockMvc
+                    .perform(get("/test/thrown/" + name))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.error").value("BAD_REQUEST_ERROR"))
+                    .andExpect(jsonPath("$.message").value(messageOf(name))));
+
+    assertThat(events).extracting(ILoggingEvent::getLevel).containsExactly(Level.DEBUG);
   }
 
   @Test
@@ -282,6 +380,10 @@ class GlobalExceptionHandlerControllerTest {
     return appender.list;
   }
 
+  private static String messageOf(String name) {
+    return THROWN.get(name).get().getMessage();
+  }
+
   @FunctionalInterface
   private interface ThrowingRunnable {
     void run() throws Exception;
@@ -380,6 +482,11 @@ class GlobalExceptionHandlerControllerTest {
       throw new PublishInProgressException("already publishing");
     }
 
+    @GetMapping("/test/username-exists")
+    void usernameExists() {
+      throw new UsernameExistsException("alice");
+    }
+
     @GetMapping("/test/cli")
     void cli() {
       throw new CLIExecuteException("CLI failed");
@@ -456,6 +563,11 @@ class GlobalExceptionHandlerControllerTest {
               RAW_INTEGRITY_MESSAGE,
               new SQLException(RAW_DATABASE_MESSAGE, sqlState),
               CONSTRAINT_NAME));
+    }
+
+    @GetMapping("/test/thrown/{name}")
+    void thrown(@PathVariable("name") String name) {
+      throw THROWN.get(name).get();
     }
 
     @GetMapping("/test/crash")
