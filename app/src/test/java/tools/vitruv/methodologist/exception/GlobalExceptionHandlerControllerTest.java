@@ -200,6 +200,16 @@ class GlobalExceptionHandlerControllerTest {
         .andExpect(jsonPath("$.message").value("already publishing"));
   }
 
+  @Test
+  void usernameExists_isConflict() throws Exception {
+    mockMvc
+        .perform(get("/test/username-exists"))
+        .andExpect(status().isConflict())
+        .andExpect(
+            jsonPath("$.message")
+                .value(String.format(UsernameExistsException.MESSAGE_TEMPLATE, "alice")));
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"/test/cli", "/test/build-artifact", "/test/file-hashing"})
   void serverSideFailures_areInternalServerError(String path) throws Exception {
@@ -468,6 +478,11 @@ class GlobalExceptionHandlerControllerTest {
     @GetMapping("/test/publish-in-progress")
     void publishInProgress() {
       throw new PublishInProgressException("already publishing");
+    }
+
+    @GetMapping("/test/username-exists")
+    void usernameExists() {
+      throw new UsernameExistsException("alice");
     }
 
     @GetMapping("/test/cli")

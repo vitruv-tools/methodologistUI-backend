@@ -178,6 +178,7 @@ public class GlobalExceptionHandlerController {
    *   <li>{@link PublishInProgressException} — a VSUM is published while an earlier publish of it
    *       is still building
    *   <li>{@link EmailExistsException} — the email address is already registered
+   *   <li>{@link UsernameExistsException} — the username is already taken
    * </ul>
    *
    * <p>Responds with HTTP 409 (Conflict) and an {@link ErrorResponse} containing the exception
@@ -188,7 +189,12 @@ public class GlobalExceptionHandlerController {
    * @param request the current {@code ServletWebRequest}
    * @return a standardized {@code ErrorResponse} describing the conflict
    */
-  @ExceptionHandler(value = {PublishInProgressException.class, EmailExistsException.class})
+  @ExceptionHandler(
+      value = {
+        PublishInProgressException.class,
+        EmailExistsException.class,
+        UsernameExistsException.class
+      })
   @ResponseStatus(HttpStatus.CONFLICT)
   @ResponseBody
   public ErrorResponse conflictException(

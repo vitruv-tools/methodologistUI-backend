@@ -15,6 +15,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -50,6 +52,7 @@ import tools.vitruv.methodologist.apihandler.dto.response.KeycloakWebToken;
 import tools.vitruv.methodologist.exception.EmailExistsException;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
+import tools.vitruv.methodologist.exception.UsernameExistsException;
 import tools.vitruv.methodologist.exception.ValidationCodeExpiredException;
 import tools.vitruv.methodologist.exception.ValidationCodeNotExpiredYetException;
 import tools.vitruv.methodologist.exception.VerificationCodeException;
@@ -236,6 +239,103 @@ class UserServiceTest {
     verify(userMapper, never()).toUser(any());
     verify(keycloakService, never()).createUser(any());
     verify(userRepository, never()).save(any());
+  }
+
+  @Test
+  void create_throwsUsernameExists_whenUsernameAlreadyUsed() {
+    UserPostRequest req = signUpRequest();
+    when(userRepository.existsByUsernameIgnoreCase("alice")).thenReturn(true);
+
+    assertThatThrownBy(() -> userService.create(req)).isInstanceOf(UsernameExistsException.class);
+
+    verify(userMapper, never()).toUser(any());
+    verify(keycloakService, never()).createUser(any());
+    verify(userRepository, never()).save(any());
+    verifyNoInteractions(mailService);
+  }
+
+  @Test
+  void create_throwsUsernameExists_whenUsernameAlreadyExistsInKeycloak() {
+    UserPostRequest req = signUpRequest();
+    when(keycloakService.existUser("alice")).thenReturn(true);
+
+    assertThatThrownBy(() -> userService.create(req)).isInstanceOf(UsernameExistsException.class);
+
+    verify(keycloakService, never()).createUser(any());
+    verify(userRepository, never()).save(any());
+    verifyNoInteractions(mailService);
+  }
+
+  @Test
+  void create_sendsOtp_onlyAfterTheKeycloakUserIsCreated() {
+    when(userMapper.toUser(any(UserPostRequest.class))).thenReturn(signUpUser());
+
+    userService.create(signUpRequest());
+
+    InOrder inOrder = inOrder(keycloakService, mailService);
+    inOrder.verify(keycloakService).createUser(any(KeycloakUser.class));
+    inOrder
+        .verify(mailService)
+        .sendOtpMail(eq("alice@example.com"), eq("Doe"), anyString(), anyInt());
+  }
+
+  @Test
+  void create_sendsNoOtp_whenKeycloakRejectsTheUser() {
+    when(userMapper.toUser(any(UserPostRequest.class))).thenReturn(signUpUser());
+    UsernameExistsException rejection = new UsernameExistsException("alice");
+    doThrow(rejection).when(keycloakService).createUser(any(KeycloakUser.class));
+    UserPostRequest req = signUpRequest();
+
+    assertThatThrownBy(() -> userService.create(req)).isSameAs(rejection);
+
+    verifyNoInteractions(mailService);
+  }
+
+  @Test
+  void create_removesTheKeycloakUserAgain_whenTheOtpMailFails() {
+    when(userMapper.toUser(any(UserPostRequest.class))).thenReturn(signUpUser());
+    RuntimeException mailFailure = new RuntimeException("smtp down");
+    doThrow(mailFailure).when(mailService).sendOtpMail(any(), any(), any(), anyInt());
+    UserPostRequest req = signUpRequest();
+
+    assertThatThrownBy(() -> userService.create(req)).isSameAs(mailFailure);
+
+    verify(keycloakService).removeUser("alice");
+  }
+
+  @Test
+  void create_keepsTheMailFailure_whenRemovingTheKeycloakUserAlsoFails() {
+    when(userMapper.toUser(any(UserPostRequest.class))).thenReturn(signUpUser());
+    RuntimeException mailFailure = new RuntimeException("smtp down");
+    RuntimeException removalFailure = new RuntimeException("keycloak down");
+    doThrow(mailFailure).when(mailService).sendOtpMail(any(), any(), any(), anyInt());
+    doThrow(removalFailure).when(keycloakService).removeUser("alice");
+    UserPostRequest req = signUpRequest();
+
+    assertThatThrownBy(() -> userService.create(req))
+        .isSameAs(mailFailure)
+        .satisfies(thrown -> assertThat(thrown.getSuppressed()).containsExactly(removalFailure));
+  }
+
+  private static UserPostRequest signUpRequest() {
+    return UserPostRequest.builder()
+        .firstName("Alice")
+        .lastName("Doe")
+        .email("alice@example.com")
+        .username("alice")
+        .password("p@ssw0rd")
+        .roleType(RoleType.USER)
+        .build();
+  }
+
+  private static User signUpUser() {
+    User user = new User();
+    user.setFirstName("Alice");
+    user.setLastName("Doe");
+    user.setEmail("alice@example.com");
+    user.setUsername("alice");
+    user.setRoleType(RoleType.USER);
+    return user;
   }
 
   @Test
