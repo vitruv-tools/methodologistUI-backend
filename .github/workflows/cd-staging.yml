@@ -34,7 +34,7 @@ jobs:
         run: ./mvnw --batch-mode --no-transfer-progress -pl app -am -DskipTests clean package
 
       - name: Login to registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -49,7 +49,7 @@ jobs:
       # The frontend is deployed from its own repository, so only the backend tag is replaced
       # and only the backend service is restarted.
       - name: Deploy to staging server
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1
         with:
           host: ${{ secrets.STAGE_SSH_HOST }}
           username: ${{ secrets.STAGE_SSH_USER }}
