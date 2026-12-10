@@ -1,8 +1,6 @@
 package tools.vitruv.methodologist.vsum.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.when;
 import static tools.vitruv.methodologist.vsum.service.VsumDeploymentBundleService.JAR_ENTRY_NAME;
 
 import java.io.IOException;
@@ -21,56 +19,40 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
-import tools.vitruv.methodologist.exception.NotFoundException;
 
-@ExtendWith(MockitoExtension.class)
 class VsumDeploymentBundleServiceTest {
 
-  private static final String BUILD_EMAIL = "x@y.com";
-  private static final Long BUILD_ID = 1L;
+  private static final byte[] JAR = "FAKEJAR".getBytes(StandardCharsets.UTF_8);
 
   @TempDir private Path tempDir;
-
-  @Mock private VsumBuildService vsumBuildService;
 
   private VsumDeploymentBundleService service;
 
   @BeforeEach
   void setUp() {
-    service =
-        new VsumDeploymentBundleService(
-            vsumBuildService, new PathMatchingResourcePatternResolver());
+    service = new VsumDeploymentBundleService(new PathMatchingResourcePatternResolver());
   }
 
   @Test
   void createDeploymentBundle_shouldContainTheBuiltJar() throws IOException {
-    byte[] jarBytes = authorizeBuildableVsum();
+    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(JAR));
 
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
-
-    assertThat(entries).containsEntry(JAR_ENTRY_NAME, jarBytes);
+    assertThat(entries).containsEntry(JAR_ENTRY_NAME, JAR);
   }
 
   @Test
   void createDeploymentBundle_shouldContainEveryFileOfTheDeploymentPackage()
       throws IOException, URISyntaxException {
-    authorizeBuildableVsum();
-
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
+    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(JAR));
 
     assertThat(entries).containsOnlyKeys(expectedBundleEntryNames());
   }
 
   @Test
   void createDeploymentBundle_shouldKeepTheLauncherScriptsExecutable() throws IOException {
-    authorizeBuildableVsum();
-
-    byte[] bundle = service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID);
+    byte[] bundle = service.createDeploymentBundle(JAR);
 
     Path archive = writeToTempFile(bundle);
     Map<String, String> env = new HashMap<>();
@@ -86,9 +68,7 @@ class VsumDeploymentBundleServiceTest {
 
   @Test
   void createDeploymentBundle_shouldShipDockerFilesThatRunTheJarEntry() throws IOException {
-    authorizeBuildableVsum();
-
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
+    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(JAR));
 
     String dockerfile = new String(entries.get("Dockerfile"), StandardCharsets.UTF_8);
     String compose = new String(entries.get("docker-compose.yaml"), StandardCharsets.UTF_8);
@@ -104,35 +84,6 @@ class VsumDeploymentBundleServiceTest {
         .contains("VITRUV_SERVER_HOST=0.0.0.0")
         .doesNotContain("\r");
     assertThat(compose).contains("build: .").contains(":8080\"").doesNotContain("\r");
-  }
-
-  @Test
-  void createDeploymentBundle_shouldThrowAccessDenied_whenUserNotMember() {
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID))
-        .thenThrow(new org.springframework.security.access.AccessDeniedException("no"));
-
-    assertThatThrownBy(() -> service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID))
-        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
-  }
-
-  @Test
-  void createDeploymentBundle_shouldThrowNotFound_whenNoReactions() {
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID))
-        .thenThrow(new NotFoundException("Reaction files"));
-
-    assertThatThrownBy(() -> service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID))
-        .isInstanceOf(NotFoundException.class);
-  }
-
-  /**
-   * Stubs the build pipeline to return a fixed JAR for the test VSUM.
-   *
-   * @return the JAR bytes the pipeline is stubbed to return
-   */
-  private byte[] authorizeBuildableVsum() {
-    byte[] jarBytes = "FAKEJAR".getBytes(StandardCharsets.UTF_8);
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID)).thenReturn(jarBytes);
-    return jarBytes;
   }
 
   /**

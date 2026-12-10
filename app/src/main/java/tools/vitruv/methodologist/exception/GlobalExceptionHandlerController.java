@@ -631,8 +631,7 @@ public class GlobalExceptionHandlerController {
    * metamodel) are reported as {@code 400 Bad Request}; failures and outages as {@code 502 Bad
    * Gateway}. The error code and problems of the setup-service are passed on, so that clients can
    * tell faulty uploads from an unavailable build environment and show where the uploads are wrong.
-   * Rejections and the failures of finished builds, which the build logged already, are logged at
-   * DEBUG only.
+   * Rejections are logged at DEBUG only.
    *
    * @param ex the caught SetupServiceException
    * @param handlerMethod the handler method that threw the exception
@@ -642,7 +641,7 @@ public class GlobalExceptionHandlerController {
   @ExceptionHandler(value = SetupServiceException.class)
   public ResponseEntity<ErrorResponse> setupServiceException(
       SetupServiceException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
-    if (ex.isRejectedBySetupService() || ex instanceof StoredBuildFailureException) {
+    if (ex.isRejectedBySetupService()) {
       logClientError(ex, handlerMethod);
     } else {
       logServerError(ex, handlerMethod);

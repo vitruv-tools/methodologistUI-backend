@@ -39,7 +39,6 @@ import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPut
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelRelationResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.ViewsResponse;
-import tools.vitruv.methodologist.vsum.controller.dto.response.VsumBuildCheckResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMemberAccessResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumResponse;
@@ -103,7 +102,6 @@ public class VsumService {
   private final VsumViewRepository vsumViewRepository;
   private final VsumViewMapper vsumViewMapper;
   LowCodeReactionRequestMapper lowCodeReactionRequestMapper;
-  VsumBuildService vsumBuildService;
   MetaModelService metaModelService;
   VsumSyncService vsumSyncService;
   VsumCleanupService vsumCleanupService;
@@ -679,41 +677,5 @@ public class VsumService {
     vsum.setRemovedAt(null);
     vsumRepository.save(vsum);
     AuditLog.afterCommit(() -> log.info("VSUM {} restored from the trash", id));
-  }
-
-  /**
-   * Builds the VSUM and returns the generated fat JAR.
-   *
-   * <p>The build itself is handled by {@link VsumBuildService}: an up-to-date build of the same
-   * input files is reused, otherwise a new one is started and this call waits for it. Access is
-   * restricted to members of the VSUM.
-   *
-   * @param callerEmail email address of the requesting user
-   * @param id the VSUM identifier
-   * @return the generated fat JAR bytes
-   * @throws AccessDeniedException if the user is not authorized for this VSUM
-   * @throws tools.vitruv.methodologist.exception.NotFoundException if required files (meta-models
-   *     or reactions) are missing
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the build fails
-   * @throws tools.vitruv.methodologist.exception.VsumBuildingException if the build does not finish
-   *     within the configured wait timeout or the build queue is full
-   */
-  public byte[] getJarfat(String callerEmail, Long id) {
-    return vsumBuildService.buildAndWait(callerEmail, id);
-  }
-
-  /**
-   * Builds the VSUM and reports the constraint rule sets it contains.
-   *
-   * @param callerEmail email address of the requesting user
-   * @param id the VSUM identifier
-   * @return the constraint rule sets built into the VSUM, without rule sets if they changed during
-   *     the build
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the build fails, e.g.
-   *     because a constraint refers to an unknown metamodel
-   */
-  public VsumBuildCheckResponse checkBuild(String callerEmail, Long id) {
-    return new VsumBuildCheckResponse(
-        vsumBuildService.buildAndFindConstraintRuleSets(callerEmail, id).orElse(null));
   }
 }

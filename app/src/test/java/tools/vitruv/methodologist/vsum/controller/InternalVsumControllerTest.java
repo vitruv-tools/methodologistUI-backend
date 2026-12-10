@@ -49,7 +49,6 @@ import tools.vitruv.methodologist.user.service.UserService;
 import tools.vitruv.methodologist.vsum.VsumRole;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMemberAccessResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
-import tools.vitruv.methodologist.vsum.service.VsumDeploymentBundleService;
 import tools.vitruv.methodologist.vsum.service.VsumService;
 
 /**
@@ -64,13 +63,13 @@ class InternalVsumControllerTest {
   private static final String INTERNAL_SYNC_URL = "/api/internal/v1/vsums/7/sync-changes";
   private static final String INTERNAL_MEMBERS_URL = "/api/internal/v1/vsums/7/members";
   private static final String INTERNAL_ECORE_URL = "/api/internal/v1/vsums/7/meta-models/3/ecore";
+  private static final String USER_VSUM_URL = "/api/v1/vsums/7";
   private static final String USER_DETAILS_URL = "/api/v1/vsums/7/details";
   private static final String USER_SYNC_URL = "/api/v1/vsums/7/sync-changes";
 
   @Autowired WebApplicationContext context;
 
   @MockitoBean VsumService vsumService;
-  @MockitoBean VsumDeploymentBundleService vsumDeploymentBundleService;
   @MockitoBean UserService userService;
   @MockitoBean JwtDecoder jwtDecoder;
 
@@ -227,9 +226,7 @@ class InternalVsumControllerTest {
     mockMvc
         .perform(syncRequest(USER_SYNC_URL).with(serviceAccount()))
         .andExpect(status().isForbidden());
-    mockMvc
-        .perform(get("/api/v1/vsums/7/build/artifact").with(serviceAccount()))
-        .andExpect(status().isForbidden());
+    mockMvc.perform(get(USER_VSUM_URL).with(serviceAccount())).andExpect(status().isForbidden());
 
     verifyNoInteractions(vsumService);
   }
