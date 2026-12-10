@@ -58,7 +58,7 @@ class VsumBuildRepositoryTest {
   @Autowired private PlatformTransactionManager transactionManager;
 
   @Test
-  void storesTheErrorCodeAndProblems_andReadsThemAsFailure() {
+  void storesTheErrorCodeAndProblems() {
     TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
     List<BuildProblem> problems =
         List.of(
@@ -78,28 +78,19 @@ class VsumBuildRepositoryTest {
         transactionTemplate.execute(status -> vsumBuildRepository.findById(buildId).orElseThrow());
     assertThat(stored.getErrorCode()).isEqualTo("VSUM_REACTIONS_ERROR");
     assertThat(stored.getProblems()).isEqualTo(problems);
-
-    VsumBuildRepository.Failure failure =
-        transactionTemplate.execute(
-            status -> vsumBuildRepository.findFailureById(buildId).orElseThrow());
-    assertThat(failure.getErrorMessage()).isEqualTo("rejected");
-    assertThat(failure.getErrorCode()).isEqualTo("VSUM_REACTIONS_ERROR");
-    assertThat(failure.getProblems()).isEqualTo(problems);
   }
 
   @Test
-  void readsAFailureWithoutProblems() {
+  void storesAFailedBuildWithoutProblems() {
     TransactionTemplate transactionTemplate = new TransactionTemplate(transactionManager);
     Long buildId =
         transactionTemplate.execute(status -> vsumBuildRepository.save(failedBuild()).getId());
 
-    VsumBuildRepository.Failure failure =
-        transactionTemplate.execute(
-            status -> vsumBuildRepository.findFailureById(buildId).orElseThrow());
-    assertThat(failure.getErrorMessage()).isEqualTo("rejected");
-    assertThat(failure.getErrorCode()).isNull();
-    assertThat(failure.getProblems()).isNull();
-    assertThat(vsumBuildRepository.findFailureById(-1L)).isEmpty();
+    VsumBuild stored =
+        transactionTemplate.execute(status -> vsumBuildRepository.findById(buildId).orElseThrow());
+    assertThat(stored.getErrorMessage()).isEqualTo("rejected");
+    assertThat(stored.getErrorCode()).isNull();
+    assertThat(stored.getProblems()).isNull();
   }
 
   private VsumBuild failedBuild() {

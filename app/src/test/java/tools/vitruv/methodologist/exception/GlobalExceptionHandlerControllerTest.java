@@ -347,20 +347,6 @@ class GlobalExceptionHandlerControllerTest {
         .containsExactly(Level.ERROR);
   }
 
-  @Test
-  void storedBuildFailure_isLoggedAtDebugOnly_andStillBadGateway() throws Exception {
-    List<ILoggingEvent> logs =
-        logsOf(
-            () ->
-                mockMvc
-                    .perform(get("/test/stored-build-failure"))
-                    .andExpect(status().isBadGateway())
-                    .andExpect(jsonPath("$.errorCode").value("VSUM_BUILD_FAILED")));
-
-    // the build logged the failure already when it happened
-    assertThat(logs).extracting(ILoggingEvent::getLevel).containsExactly(Level.DEBUG);
-  }
-
   /** Runs the requests and returns what the handler logged, at any level. */
   private static List<ILoggingEvent> logsOf(ThrowingRunnable requests) throws Exception {
     Logger logger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandlerController.class);
@@ -535,11 +521,6 @@ class GlobalExceptionHandlerControllerTest {
     @GetMapping("/test/setup-service-down")
     void setupServiceDown() {
       throw new SetupServiceException("connection refused");
-    }
-
-    @GetMapping("/test/stored-build-failure")
-    void storedBuildFailure() {
-      throw new StoredBuildFailureException("does not compile", "VSUM_BUILD_FAILED", null);
     }
 
     @GetMapping("/test/not-found")

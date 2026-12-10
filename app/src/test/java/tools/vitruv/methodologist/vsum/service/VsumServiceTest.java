@@ -52,7 +52,6 @@ import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPut
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelRelationResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.ViewsResponse;
-import tools.vitruv.methodologist.vsum.controller.dto.response.VsumBuildCheckResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMemberAccessResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumResponse;
@@ -76,8 +75,6 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumViewRepository;
 @ExtendWith(MockitoExtension.class)
 class VsumServiceTest {
 
-  private static final String BUILD_EMAIL = "x@y.com";
-  private static final Long BUILD_ID = 1L;
   private static final String EDITOR_EMAIL = "editor@example.com";
   private static final Long CALLER_ID = 42L;
 
@@ -94,7 +91,6 @@ class VsumServiceTest {
   @Mock private VsumViewRepository vsumViewRepository;
   @Mock private VsumViewMapper vsumViewMapper;
   @Mock private LowCodeReactionRequestMapper lowCodeReactionRequestMapper;
-  @Mock private VsumBuildService vsumBuildService;
   @Mock private MetaModelService metaModelService;
   @Mock private VsumSyncService vsumSyncService;
   @Mock private VsumCleanupService vsumCleanupService;
@@ -171,7 +167,6 @@ class VsumServiceTest {
             vsumViewRepository,
             vsumViewMapper,
             lowCodeReactionRequestMapper,
-            vsumBuildService,
             metaModelService,
             vsumSyncService,
             vsumCleanupService,
@@ -785,50 +780,6 @@ class VsumServiceTest {
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
     verifyNoInteractions(vsumCleanupService, applicationEventPublisher);
-  }
-
-  @Test
-  void getJarfat_shouldReturnTheJarOfTheBuildPipeline() {
-    byte[] jarBytes = "FAKEJAR".getBytes(StandardCharsets.UTF_8);
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID)).thenReturn(jarBytes);
-
-    assertThat(service.getJarfat(BUILD_EMAIL, BUILD_ID)).isEqualTo(jarBytes);
-  }
-
-  @Test
-  void checkBuild_shouldReportTheRuleSetsOfTheBuild() {
-    when(vsumBuildService.buildAndFindConstraintRuleSets(BUILD_EMAIL, BUILD_ID))
-        .thenReturn(java.util.Optional.of(List.of("Komponenten", "Preise")));
-
-    VsumBuildCheckResponse response = service.checkBuild(BUILD_EMAIL, BUILD_ID);
-
-    assertThat(response.constraintRuleSets()).containsExactly("Komponenten", "Preise");
-  }
-
-  @Test
-  void checkBuild_shouldReportNoRuleSets_whenTheyChangedDuringTheBuild() {
-    when(vsumBuildService.buildAndFindConstraintRuleSets(BUILD_EMAIL, BUILD_ID))
-        .thenReturn(java.util.Optional.empty());
-
-    assertThat(service.checkBuild(BUILD_EMAIL, BUILD_ID).constraintRuleSets()).isNull();
-  }
-
-  @Test
-  void checkBuild_shouldPropagateBuildFailures() {
-    when(vsumBuildService.buildAndFindConstraintRuleSets(BUILD_EMAIL, BUILD_ID))
-        .thenThrow(new tools.vitruv.methodologist.exception.SetupServiceException("ocl broken"));
-
-    assertThatThrownBy(() -> service.checkBuild(BUILD_EMAIL, BUILD_ID))
-        .hasMessageContaining("ocl broken");
-  }
-
-  @Test
-  void getJarfat_shouldPropagateBuildPipelineFailures() {
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID))
-        .thenThrow(new org.springframework.security.access.AccessDeniedException("no"));
-
-    assertThatThrownBy(() -> service.getJarfat(BUILD_EMAIL, BUILD_ID))
-        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
   }
 
   @Test

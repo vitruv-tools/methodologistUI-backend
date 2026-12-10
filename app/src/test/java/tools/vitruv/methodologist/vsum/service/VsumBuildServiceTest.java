@@ -39,7 +39,6 @@ import tools.vitruv.methodologist.config.VsumBuildProperties;
 import tools.vitruv.methodologist.exception.BuildProblem;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.SetupServiceException;
-import tools.vitruv.methodologist.exception.StoredBuildFailureException;
 import tools.vitruv.methodologist.exception.VsumBuildingException;
 import tools.vitruv.methodologist.general.FileEnumType;
 import tools.vitruv.methodologist.general.model.FileStorage;
@@ -92,8 +91,6 @@ class VsumBuildServiceTest {
 
   @BeforeEach
   void setUp() {
-    properties.setPollIntervalMillis(1);
-    properties.setWaitTimeoutSeconds(5);
     properties.setRetentionKeep(5);
 
     user = new User();
@@ -139,8 +136,6 @@ class VsumBuildServiceTest {
         .thenReturn(Optional.of(viewer));
 
     assertThatThrownBy(() -> service.requestBuild(EMAIL, VSUM_ID, false))
-        .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(() -> service.buildAndWait(EMAIL, VSUM_ID))
         .isInstanceOf(AccessDeniedException.class);
 
     assertThat(builds).isEmpty();
@@ -293,22 +288,6 @@ class VsumBuildServiceTest {
   }
 
   @Test
-  void buildAndWait_passesOnTheErrorCodeAndProblems_whenTheBuildFailed() {
-    when(setupServiceApiHandler.buildVsumJarOrThrow(anyList(), anyList(), anyList(), anyList()))
-        .thenThrow(
-            new SetupServiceException(
-                "rejected", HttpStatus.BAD_REQUEST, "VSUM_BUILD_FAILED", List.of(PROBLEM)));
-
-    assertThatThrownBy(() -> service.buildAndWait(EMAIL, VSUM_ID))
-        .isInstanceOfSatisfying(
-            SetupServiceException.class,
-            e -> {
-              assertThat(e.getErrorCode()).isEqualTo("VSUM_BUILD_FAILED");
-              assertThat(e.getProblems()).containsExactly(PROBLEM);
-            });
-  }
-
-  @Test
   void requestBuild_marksTheBuildFailed_whenTheQueueIsFull() {
     service =
         newService(
@@ -438,80 +417,10 @@ class VsumBuildServiceTest {
   }
 
   @Test
-  void buildAndWait_returnsTheArtifactOfTheFinishedBuild() {
-    assertThat(service.buildAndWait(EMAIL, VSUM_ID)).isEqualTo(JAR);
-  }
+  void getArtifact_returnsTheJarOfASucceededBuild() {
+    VsumBuild build = succeeded(inputs.fingerprint(), Instant.now());
 
-  @Test
-  void buildAndWait_throwsSetupServiceException_whenTheBuildFailed() {
-    when(setupServiceApiHandler.buildVsumJarOrThrow(anyList(), anyList(), anyList(), anyList()))
-        .thenThrow(new SetupServiceException("boom"));
-
-    assertThatThrownBy(() -> service.buildAndWait(EMAIL, VSUM_ID))
-        .isInstanceOf(SetupServiceException.class)
-        .hasMessageContaining("boom");
-  }
-
-  @Test
-  void buildAndWait_timesOut_whenTheBuildNeverFinishes() {
-    properties.setWaitTimeoutSeconds(0);
-    service = newService(task -> {});
-
-    assertThatThrownBy(() -> service.buildAndWait(EMAIL, VSUM_ID))
-        .isInstanceOf(VsumBuildingException.class)
-        .hasMessageContaining("did not finish");
-  }
-
-  @Test
-  void buildAndWait_returnsTheArtifact_whenOnlyTheDatabaseKnowsTheBuildSucceeded() {
-    // The worker runs in its own transaction. The build the request created stays QUEUED, like
-    // the copy that open-in-view keeps in the request's persistence context.
-    service = newService(task -> {});
-    when(vsumBuildRepository.findStatusById(anyLong()))
-        .thenReturn(Optional.of(VsumBuildStatus.RUNNING))
-        .thenReturn(Optional.of(VsumBuildStatus.SUCCEEDED));
-    when(vsumBuildRepository.findArtifactDataById(anyLong())).thenReturn(Optional.of(JAR));
-
-    assertThat(service.buildAndWait(EMAIL, VSUM_ID)).isEqualTo(JAR);
-  }
-
-  @Test
-  void buildAndWait_throwsTheErrorOfTheDatabase_whenOnlyTheDatabaseKnowsTheBuildFailed() {
-    service = newService(task -> {});
-    when(vsumBuildRepository.findStatusById(anyLong()))
-        .thenReturn(Optional.of(VsumBuildStatus.FAILED));
-    VsumBuild stored = new VsumBuild();
-    stored.setErrorMessage("compilation failed");
-    stored.setErrorCode("VSUM_BUILD_FAILED");
-    stored.setProblems(List.of(PROBLEM));
-    when(vsumBuildRepository.findFailureById(anyLong())).thenReturn(Optional.of(failure(stored)));
-
-    assertThatThrownBy(() -> service.buildAndWait(EMAIL, VSUM_ID))
-        .isInstanceOfSatisfying(
-            StoredBuildFailureException.class,
-            e -> {
-              assertThat(e).hasMessage("compilation failed");
-              assertThat(e.getErrorCode()).isEqualTo("VSUM_BUILD_FAILED");
-              assertThat(e.getProblems()).containsExactly(PROBLEM);
-            });
-  }
-
-  @Test
-  void buildAndWait_reportsAGenericError_whenTheFailedBuildHasNoMessage() {
-    service = newService(task -> {});
-    when(vsumBuildRepository.findStatusById(anyLong()))
-        .thenReturn(Optional.of(VsumBuildStatus.FAILED));
-    when(vsumBuildRepository.findFailureById(anyLong()))
-        .thenReturn(Optional.of(failure(new VsumBuild())));
-
-    assertThatThrownBy(() -> service.buildAndWait(EMAIL, VSUM_ID))
-        .isInstanceOfSatisfying(
-            StoredBuildFailureException.class,
-            e -> {
-              assertThat(e).hasMessage(VsumBuildService.BUILD_FAILED_ERROR);
-              assertThat(e.getErrorCode()).isNull();
-              assertThat(e.getProblems()).isNull();
-            });
+    assertThat(service.getArtifact(EMAIL, VSUM_ID, build.getId())).isEqualTo(JAR);
   }
 
   @Test
@@ -560,6 +469,7 @@ class VsumBuildServiceTest {
     VsumBuild a = succeeded(inputs.fingerprint(), Instant.now());
     VsumBuild b = save(build(inputs.fingerprint(), VsumBuildStatus.SUCCEEDED, false));
     b.setArtifact(a.getArtifact());
+    save(build(inputs.fingerprint(), VsumBuildStatus.FAILED, false));
     Vsum other = new Vsum();
     other.setId(8L);
     VsumBuild foreign = save(build(inputs.fingerprint(), VsumBuildStatus.FAILED, false));
@@ -824,26 +734,6 @@ class VsumBuildServiceTest {
     return f;
   }
 
-  /** What {@link VsumBuildRepository#findFailureById} reads for the given build. */
-  private static VsumBuildRepository.Failure failure(VsumBuild build) {
-    return new VsumBuildRepository.Failure() {
-      @Override
-      public String getErrorMessage() {
-        return build.getErrorMessage();
-      }
-
-      @Override
-      public String getErrorCode() {
-        return build.getErrorCode();
-      }
-
-      @Override
-      public List<BuildProblem> getProblems() {
-        return build.getProblems();
-      }
-    };
-  }
-
   /** Makes the mocked repositories behave like a tiny in-memory database. */
   private void stubInMemoryRepositories() {
     lenient()
@@ -860,25 +750,6 @@ class VsumBuildServiceTest {
     lenient()
         .when(vsumBuildRepository.findById(anyLong()))
         .thenAnswer(inv -> Optional.ofNullable(builds.get(inv.<Long>getArgument(0))));
-    lenient()
-        .when(vsumBuildRepository.findStatusById(anyLong()))
-        .thenAnswer(
-            inv ->
-                Optional.ofNullable(builds.get(inv.<Long>getArgument(0)))
-                    .map(VsumBuild::getStatus));
-    lenient()
-        .when(vsumBuildRepository.findFailureById(anyLong()))
-        .thenAnswer(
-            inv ->
-                Optional.ofNullable(builds.get(inv.<Long>getArgument(0)))
-                    .map(VsumBuildServiceTest::failure));
-    lenient()
-        .when(vsumBuildRepository.findArtifactDataById(anyLong()))
-        .thenAnswer(
-            inv ->
-                Optional.ofNullable(builds.get(inv.<Long>getArgument(0)))
-                    .map(VsumBuild::getArtifact)
-                    .map(FileStorage::getData));
     lenient()
         .when(vsumBuildRepository.findByIdAndVsum(anyLong(), any(Vsum.class)))
         .thenAnswer(

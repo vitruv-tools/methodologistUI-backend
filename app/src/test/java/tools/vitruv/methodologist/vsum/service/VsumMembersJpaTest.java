@@ -228,7 +228,6 @@ class VsumMembersJpaTest {
         mock(VsumViewRepository.class),
         mock(VsumViewMapper.class),
         mock(LowCodeReactionRequestMapper.class),
-        mock(VsumBuildService.class),
         mock(MetaModelService.class),
         mock(VsumSyncService.class),
         mock(VsumCleanupService.class),
