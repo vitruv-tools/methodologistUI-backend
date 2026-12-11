@@ -118,22 +118,22 @@ public class UserService {
   }
 
   /**
-   * Verifies the one-time password (OTP) for the user identified by {@code callerEmail}.
+   * Verifies the one-time password (OTP) for the user identified by {@code callerId}.
    *
-   * <p>Looks up an active, not-yet-verified user by email. If found, checks that the stored OTP has
+   * <p>Looks up the caller if active and not yet verified. If found, checks that the stored OTP has
    * not expired and that the provided input code matches the stored BCrypt hash. On success the
    * user is marked as verified and persisted.
    *
-   * @param callerEmail the email address of the caller to verify
+   * @param callerId the ID of the caller to verify
    * @param userPutVerifyRequest request containing the input OTP to validate
-   * @throws AccessDeniedException if no active unverified user exists for {@code callerEmail}
+   * @throws AccessDeniedException if no active unverified user exists for {@code callerId}
    * @throws ValidationCodeExpiredException if the stored OTP has already expired
    * @throws VerificationCodeException if the provided OTP does not match the stored hash
    */
-  public void verifyOtp(String callerEmail, UserPutVerifyRequest userPutVerifyRequest) {
+  public void verifyOtp(Long callerId, UserPutVerifyRequest userPutVerifyRequest) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail)
+            .findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId)
             .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
 
     if (Instant.now().isAfter(user.getOtpExpiresAt())) {
@@ -149,21 +149,21 @@ public class UserService {
   }
 
   /**
-   * Resends a one-time password (OTP) to the user identified by {@code callerEmail}.
+   * Resends a one-time password (OTP) to the user identified by {@code callerId}.
    *
-   * <p>Looks up an active, not-yet-verified user by email. If a previously issued OTP has not yet
+   * <p>Looks up the caller if active and not yet verified. If a previously issued OTP has not yet
    * expired, a {@link ValidationCodeNotExpiredYetException} is thrown. Otherwise a new OTP is
    * generated, sent to the user's email, its BCrypt hash and new expiry are stored, and the user
    * entity is persisted.
    *
-   * @param callerEmail the email address of the caller to resend the OTP for (case-insensitive)
-   * @throws AccessDeniedException if no active unverified user exists for {@code callerEmail}
+   * @param callerId the ID of the caller to resend the OTP for
+   * @throws AccessDeniedException if no active unverified user exists for {@code callerId}
    * @throws ValidationCodeNotExpiredYetException if the existing OTP has not yet expired
    */
-  public void resendOtp(String callerEmail) {
+  public void resendOtp(Long callerId) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(callerEmail)
+            .findByIdAndRemovedAtIsNullAndVerifiedIsFalse(callerId)
             .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
 
     if (Instant.now().isBefore(user.getOtpExpiresAt())) {
@@ -288,7 +288,7 @@ public class UserService {
    * USER role.
    *
    * <p>After the user is persisted, the Keycloak user role is assigned or updated for the given
-   * username to synchronize role information across systems.
+   * Keycloak ID to synchronize role information across systems.
    *
    * <p>This method is transactional and ensures atomic creation/update of the user entity and role
    * assignment. Only one active user may have a Keycloak ID: if two calls create the same new user
@@ -297,14 +297,15 @@ public class UserService {
    *
    * @param keycloakId Keycloak's ID of the user, the {@code sub} claim of their token
    * @param email the email address of the user to sync or create
-   * @param username the username of the user to sync or create (used for role assignment)
+   * @param username the username of the user to sync or create
    * @param firstName the first name of the user
    * @param lastName the last name of the user
+   * @return the ID of the user's row
    * @throws IllegalArgumentException if any parameter is null or blank
    * @see KeycloakService#assignUserRole(String, String)
    */
   @Transactional
-  public void syncWithKeycloak(
+  public Long syncWithKeycloak(
       String keycloakId, String email, String username, String firstName, String lastName) {
     validateSyncParameters(keycloakId, email, username, firstName, lastName);
 
@@ -320,11 +321,12 @@ public class UserService {
             .orElseGet(() -> createNewUser(keycloakId, email, username, firstName, lastName));
 
     userRepository.save(userToSave);
-    keycloakService.assignUserRole(username, userToSave.getRoleType().getName());
+    keycloakService.assignUserRole(keycloakId, userToSave.getRoleType().getName());
 
     if (isNewUser) {
       vsumInvitationService.applyPendingInvitations(userToSave);
     }
+    return userToSave.getId();
   }
 
   /**
@@ -465,34 +467,35 @@ public class UserService {
   /**
    * Updates the caller's own account with the provided update request.
    *
-   * @param callerEmail the email of the authenticated caller
+   * @param callerId the ID of the authenticated caller
    * @param id the ID of the user to update, which must be the caller's own
    * @param userPutRequest the request containing updated user information
    * @return the updated User entity
    * @throws AccessDeniedException if {@code id} is not the ID of the caller's active account
    */
   @Transactional
-  public User update(String callerEmail, Long id, UserPutRequest userPutRequest) {
-    User user = findOwnAccountOrThrow(callerEmail, id);
+  public User update(Long callerId, Long id, UserPutRequest userPutRequest) {
+    User user = findOwnAccountOrThrow(callerId, id);
     userMapper.updateByUserPutRequest(userPutRequest, user);
-    keycloakService.updateUserProfile(user.getUsername(), user.getFirstName(), user.getLastName());
+    keycloakService.updateUserProfile(
+        user.getKeycloakId(), user.getFirstName(), user.getLastName());
     userRepository.save(user);
     return user;
   }
 
   /**
-   * Retrieves user information for an active user by their email address. Only returns users that
-   * have not been marked as removed.
+   * Retrieves the information of the caller. Only returns users that have not been marked as
+   * removed.
    *
-   * @param email the email address of the user to retrieve (case-insensitive)
+   * @param callerId the ID of the caller
    * @return UserResponse containing the user's information
-   * @throws NotFoundException if no active user is found with the given email
+   * @throws NotFoundException if the caller is not found or is marked as removed
    */
   @Transactional
-  public UserResponse findByEmail(String email) {
+  public UserResponse findCaller(Long callerId) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(email)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new NotFoundException(USER_EMAIL_NOT_FOUND_ERROR));
     return userMapper.toUserResponse(user);
   }
@@ -526,27 +529,27 @@ public class UserService {
   }
 
   /**
-   * Changes the password of the active user identified by the provided email.
+   * Changes the password of the caller.
    *
-   * <p>Looks up an active (not removed) user by email, verifies the provided current password
-   * against Keycloak, then delegates the password update to {@code keycloakService.setPassword}.
-   * The provided {@link UserPutChangePasswordRequest} is expected to be validated before calling
-   * this method (see its {@code @Pattern} constraint for password requirements).
+   * <p>Looks up the caller if active (not removed), verifies the provided current password against
+   * Keycloak, then delegates the password update to {@code keycloakService.setPassword}. The
+   * provided {@link UserPutChangePasswordRequest} is expected to be validated before calling this
+   * method (see its {@code @Pattern} constraint for password requirements).
    *
    * <p>The operation is executed within a transaction but does not modify the application user
    * entity in the database — only the Keycloak credential is updated.
    *
-   * @param email the case-insensitive email address of the user whose password will be changed
+   * @param callerId the ID of the caller whose password will be changed
    * @param userPutChangePasswordRequest the validated request DTO containing the current and new
    *     password
-   * @throws NotFoundException if no active user is found for the given email
+   * @throws NotFoundException if the caller is not found or is marked as removed
    */
   @Transactional
   public void changePassword(
-      String email, UserPutChangePasswordRequest userPutChangePasswordRequest) {
+      Long callerId, UserPutChangePasswordRequest userPutChangePasswordRequest) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(email)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new NotFoundException(USER_EMAIL_NOT_FOUND_ERROR));
     try {
       keycloakApiHandler.getAccessTokenOrThrow(
@@ -570,14 +573,14 @@ public class UserService {
    * {@link UserRemovedEvent}, so the collaboration server disconnects the user from every project
    * once the removal is committed.
    *
-   * @param callerEmail the email of the authenticated caller
+   * @param callerId the ID of the authenticated caller
    * @param id the ID of the user to remove, which must be the caller's own
    * @return the updated User entity with removedAt set
    * @throws AccessDeniedException if {@code id} is not the ID of the caller's active account
    */
   @Transactional
-  public User remove(String callerEmail, Long id) {
-    User user = findOwnAccountOrThrow(callerEmail, id);
+  public User remove(Long callerId, Long id) {
+    User user = findOwnAccountOrThrow(callerId, id);
     user.setRemovedAt(Instant.now());
     userRepository.save(user);
     applicationEventPublisher.publishEvent(new UserRemovedEvent(user.getId()));
@@ -589,9 +592,9 @@ public class UserService {
    * Returns the caller's active account if it has the given ID. Any other ID is rejected the same
    * way, whether it exists or not, so the response does not reveal which user IDs exist.
    */
-  private User findOwnAccountOrThrow(String callerEmail, Long id) {
+  private User findOwnAccountOrThrow(Long callerId, Long id) {
     return userRepository
-        .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
+        .findByIdAndRemovedAtIsNull(callerId)
         .filter(caller -> caller.getId().equals(id))
         .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
   }
@@ -603,7 +606,7 @@ public class UserService {
    * users matching the query by name or email are returned, excluding the caller. Results are
    * paginated.
    *
-   * @param callerEmail the email address of the authenticated caller (excluded from results)
+   * @param callerId the ID of the authenticated caller (excluded from results)
    * @param queryParam the search query for name or email; if blank, returns all except caller
    * @param pageable pagination and sorting information
    * @return a list of user responses matching the search criteria
@@ -611,15 +614,15 @@ public class UserService {
    */
   @Transactional(readOnly = true)
   public List<UserResponse> searchUserByNameAndEmail(
-      String callerEmail, String queryParam, Pageable pageable) {
+      Long callerId, String queryParam, Pageable pageable) {
     userRepository
-        .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
+        .findByIdAndRemovedAtIsNull(callerId)
         .orElseThrow(() -> new NotFoundException(USER_EMAIL_NOT_FOUND_ERROR));
     List<User> users =
         (queryParam == null || queryParam.isBlank())
-            ? userRepository.findAllExcludingEmailOrderByName(callerEmail, pageable)
+            ? userRepository.findAllExcludingCallerOrderByName(callerId, pageable)
             : userRepository.searchByNameOrEmailExcludingCaller(
-                callerEmail, queryParam.trim(), pageable);
+                callerId, queryParam.trim(), pageable);
 
     return users.stream().map(userMapper::toUserResponse).toList();
   }

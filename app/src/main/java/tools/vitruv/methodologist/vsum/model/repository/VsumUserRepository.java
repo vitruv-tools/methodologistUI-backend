@@ -19,8 +19,7 @@ public interface VsumUserRepository extends CrudRepository<VsumUser, Long> {
   /**
    * Finds all active VSUM user relationships for the specified user email, with pagination.
    *
-   * <p>Criteria: - {@code user.email} equals {@code userEmail} - {@code vsum.removedAt} is {@code
-   * null}
+   * <p>Criteria: - {@code user.id} equals {@code userId} - {@code vsum.removedAt} is {@code null}
    *
    * @param vsumId the ID of the VSUM to retrieve user relationships for
    * @return a list of VSUM user relationships associated with the given VSUM ID
@@ -41,12 +40,12 @@ public interface VsumUserRepository extends CrudRepository<VsumUser, Long> {
   /**
    * Finds all VSUM relationships for a specific user.
    *
-   * @param userEmail the email of the user to filter by
+   * @param userId the ID of the user to filter by
    * @param pageable pagination information
    * @return paginated list of active {@link VsumUser} relationships
    */
   @SuppressWarnings("checkstyle:MethodName")
-  List<VsumUser> findAllByUser_EmailAndVsum_RemovedAtIsNull(String userEmail, Pageable pageable);
+  List<VsumUser> findAllByUser_IdAndVsum_RemovedAtIsNull(Long userId, Pageable pageable);
 
   /**
    * Finds VSUM relationships for the given user where the associated VSUM has been removed.
@@ -54,32 +53,32 @@ public interface VsumUserRepository extends CrudRepository<VsumUser, Long> {
    * <p>Criteria:
    *
    * <ul>
-   *   <li>{@code user.email} equals {@code userEmail}
+   *   <li>{@code user.id} equals {@code userId}
    *   <li>{@code vsum.removedAt} is not {@code null} (removed VSUMs)
    * </ul>
    *
-   * @param userEmail the email of the user to filter by
+   * @param userId the ID of the user to filter by
    * @param pageable pagination information
    * @return paginated list of {@link VsumUser} relationships for removed VSUMs
    */
   @SuppressWarnings("checkstyle:MethodName")
-  List<VsumUser> findAllByUser_EmailAndVsum_RemovedAtIsNotNull(String userEmail, Pageable pageable);
+  List<VsumUser> findAllByUser_IdAndVsum_RemovedAtIsNotNull(Long userId, Pageable pageable);
 
   /**
    * Finds all active VSUM user relationships for the specified user email and VSUM name substring,
    * with pagination.
    *
-   * <p>Criteria: - {@code user.email} equals {@code userEmail} - {@code vsum.name} contains {@code
-   * name} (case-insensitive) - {@code vsum.removedAt} is {@code null}
+   * <p>Criteria: - {@code user.id} equals {@code userId} - {@code vsum.name} contains {@code name}
+   * (case-insensitive) - {@code vsum.removedAt} is {@code null}
    *
-   * @param userEmail the email of the user to filter by
+   * @param userId the ID of the user to filter by
    * @param name the substring to search for in VSUM names (case-insensitive)
    * @param pageable pagination information
    * @return paginated list of matching active {@link VsumUser} relationships
    */
   @SuppressWarnings("checkstyle:MethodName")
-  List<VsumUser> findAllByUser_EmailAndVsum_NameContainingIgnoreCaseAndVsum_RemovedAtIsNull(
-      String userEmail, String name, Pageable pageable);
+  List<VsumUser> findAllByUser_IdAndVsum_NameContainingIgnoreCaseAndVsum_RemovedAtIsNull(
+      Long userId, String name, Pageable pageable);
 
   /**
    * Checks if a user relationship exists with the specified VSUM, user, and role.
@@ -92,27 +91,27 @@ public interface VsumUserRepository extends CrudRepository<VsumUser, Long> {
   boolean existsByVsumAndUserAndRole(Vsum vsum, User user, VsumRole role);
 
   /**
-   * Finds an active {@link VsumUser} relationship for the given VSUM and user email, ensuring the
-   * user has not been marked as removed.
+   * Finds an active {@link VsumUser} relationship for the given VSUM and user ID, ensuring the user
+   * has not been marked as removed.
    *
    * @param vsum the VSUM entity to match
-   * @param userEmail the email of the user to match
+   * @param userId the ID of the user to match
    * @return an {@link Optional} containing the VSUM user relationship if found and active; empty
    *     otherwise
    */
   @SuppressWarnings("checkstyle:MethodName")
-  Optional<VsumUser> findByVsumAndUser_EmailAndUser_RemovedAtIsNull(Vsum vsum, String userEmail);
+  Optional<VsumUser> findByVsumAndUser_IdAndUser_RemovedAtIsNull(Vsum vsum, Long userId);
 
   /**
    * Finds the active {@link VsumUser} by VSUM id and user email.
    *
    * @param vsumId the VSUM id to match
-   * @param callerEmail the user's email to match
+   * @param callerId the ID of the user to match
    * @return an {@link java.util.Optional} containing the relation if found; empty otherwise
    */
   @SuppressWarnings("checkstyle:MethodName")
-  Optional<VsumUser> findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-      Long vsumId, String callerEmail);
+  Optional<VsumUser> findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+      Long vsumId, Long callerId);
 
   /**
    * Checks if an active {@link VsumUser} relationship exists for the given VSUM and user, ensuring

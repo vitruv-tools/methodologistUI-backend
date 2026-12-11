@@ -48,8 +48,8 @@ public class ConstraintRuleSetController {
   @PreAuthorize("isAuthenticated()")
   public ResponseEntity<List<RuleSetResponse>> getAll(
       KeycloakAuthentication authentication, @PathVariable Long vsumId) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.ok(service.findAll(email, vsumId));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.ok(service.findAll(callerId, vsumId));
   }
 
   /**
@@ -66,8 +66,9 @@ public class ConstraintRuleSetController {
       KeycloakAuthentication authentication,
       @PathVariable Long vsumId,
       @Valid @RequestBody RuleSetPostRequest request) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.status(HttpStatus.CREATED).body(service.create(email, vsumId, request));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.status(HttpStatus.CREATED)
+        .body(service.create(callerId, vsumId, request));
   }
 
   /**
@@ -86,8 +87,8 @@ public class ConstraintRuleSetController {
       @PathVariable Long vsumId,
       @PathVariable Long ruleSetId,
       @Valid @RequestBody RuleSetPutRequest request) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.ok(service.update(email, vsumId, ruleSetId, request));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.ok(service.update(callerId, vsumId, ruleSetId, request));
   }
 
   /**
@@ -104,8 +105,8 @@ public class ConstraintRuleSetController {
       KeycloakAuthentication authentication,
       @PathVariable Long vsumId,
       @PathVariable Long ruleSetId) {
-    String email = authentication.getParsedToken().getEmail();
-    service.delete(email, vsumId, ruleSetId);
+    Long callerId = authentication.getUserId();
+    service.delete(callerId, vsumId, ruleSetId);
     return ResponseEntity.noContent().build();
   }
 }

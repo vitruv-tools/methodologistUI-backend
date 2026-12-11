@@ -139,7 +139,7 @@ public class VsumBuildService {
   /**
    * Requests a build of the VSUM's current inputs.
    *
-   * @param callerEmail the requesting user, who must be a member of the VSUM
+   * @param callerId the requesting user, who must be a member of the VSUM
    * @param vsumId the VSUM to build
    * @param force build even if an up-to-date artifact exists
    * @return the build to follow and whether it was newly started
@@ -147,11 +147,11 @@ public class VsumBuildService {
    * @throws NotFoundException if the VSUM lacks the files needed for a build
    * @throws VsumBuildingException if the build queue is full
    */
-  public BuildRequest requestBuild(String callerEmail, Long vsumId, boolean force) {
+  public BuildRequest requestBuild(Long callerId, Long vsumId, boolean force) {
     BuildRequest request =
         transactionTemplate.execute(
             status -> {
-              VsumUser member = findEditor(callerEmail, vsumId);
+              VsumUser member = findEditor(callerId, vsumId);
               Vsum vsum = member.getVsum();
               String fingerprint = inputCollector.collect(vsum).fingerprint();
 
@@ -198,19 +198,19 @@ public class VsumBuildService {
    * Generates the VSUM's project, laid out like the Methodologist Template, for the user to build
    * with Maven. Nothing is built, queued, or stored, so this returns within seconds.
    *
-   * @param callerEmail the requesting user, who must be a member of the VSUM
+   * @param callerId the requesting user, who must be a member of the VSUM
    * @param vsumId the VSUM
    * @return the project as a ZIP archive
    * @throws AccessDeniedException if the caller is not a member of the VSUM
    * @throws NotFoundException if the VSUM lacks the files needed for a project
    * @throws SetupServiceException if the setup-service rejects the inputs or fails
    */
-  public byte[] generateProject(String callerEmail, Long vsumId) {
+  public byte[] generateProject(Long callerId, Long vsumId) {
     VsumBuildInputs inputs =
         transactionTemplate.execute(
             status -> {
               VsumBuildInputs collected =
-                  inputCollector.collect(findMember(callerEmail, vsumId).getVsum());
+                  inputCollector.collect(findMember(callerId, vsumId).getVsum());
               loadData(collected);
               return collected;
             });
@@ -220,16 +220,16 @@ public class VsumBuildService {
   }
 
   /** Returns one build of the VSUM. */
-  public VsumBuildResponse findBuild(String callerEmail, Long vsumId, Long buildId) {
+  public VsumBuildResponse findBuild(Long callerId, Long vsumId, Long buildId) {
     return transactionTemplate.execute(
-        status -> vsumBuildMapper.toResponse(findBuildEntity(callerEmail, vsumId, buildId)));
+        status -> vsumBuildMapper.toResponse(findBuildEntity(callerId, vsumId, buildId)));
   }
 
   /** Returns the builds of the VSUM, newest first. */
-  public List<VsumBuildResponse> findAll(String callerEmail, Long vsumId, Pageable pageable) {
+  public List<VsumBuildResponse> findAll(Long callerId, Long vsumId, Pageable pageable) {
     return transactionTemplate.execute(
         status -> {
-          Vsum vsum = findMember(callerEmail, vsumId).getVsum();
+          Vsum vsum = findMember(callerId, vsumId).getVsum();
           return vsumBuildRepository.findAllByVsumOrderByCreatedAtDesc(vsum, pageable).stream()
               .map(vsumBuildMapper::toResponse)
               .toList();
@@ -241,10 +241,10 @@ public class VsumBuildService {
    *
    * @throws NotFoundException if the build does not exist for this VSUM or its artifact is gone
    */
-  public byte[] getArtifact(String callerEmail, Long vsumId, Long buildId) {
+  public byte[] getArtifact(Long callerId, Long vsumId, Long buildId) {
     return transactionTemplate.execute(
         status -> {
-          VsumBuild build = findBuildEntity(callerEmail, vsumId, buildId);
+          VsumBuild build = findBuildEntity(callerId, vsumId, buildId);
           if (build.getArtifact() == null) {
             throw new NotFoundException(VSUM_BUILD_ARTIFACT_NOT_FOUND_ERROR);
           }
@@ -572,25 +572,24 @@ public class VsumBuildService {
     }
   }
 
-  private VsumBuild findBuildEntity(String callerEmail, Long vsumId, Long buildId) {
-    Vsum vsum = findMember(callerEmail, vsumId).getVsum();
+  private VsumBuild findBuildEntity(Long callerId, Long vsumId, Long buildId) {
+    Vsum vsum = findMember(callerId, vsumId).getVsum();
     return vsumBuildRepository
         .findByIdAndVsum(buildId, vsum)
         .orElseThrow(() -> new NotFoundException(VSUM_BUILD_ID_NOT_FOUND_ERROR));
   }
 
-  private VsumUser findEditor(String callerEmail, Long vsumId) {
-    VsumUser member = findMember(callerEmail, vsumId);
+  private VsumUser findEditor(Long callerId, Long vsumId) {
+    VsumUser member = findMember(callerId, vsumId);
     if (!member.getRole().canWrite()) {
       throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
     }
     return member;
   }
 
-  private VsumUser findMember(String callerEmail, Long vsumId) {
+  private VsumUser findMember(Long callerId, Long vsumId) {
     return vsumUserRepository
-        .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-            vsumId, callerEmail)
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, callerId)
         .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
   }
 

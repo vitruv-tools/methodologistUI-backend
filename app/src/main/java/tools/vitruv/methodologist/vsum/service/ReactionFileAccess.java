@@ -26,18 +26,15 @@ public enum ReactionFileAccess {
    *
    * @param fileStorageRepository the repository to query
    * @param fileIds the requested file ids
-   * @param callerEmail the email of the acting user
+   * @param callerId the ID of the acting user
    * @param vsum the VSUM the relations belong to
    * @return the matching reaction files; ids that are missing from the result must be rejected
    */
   List<FileStorage> findAttachable(
-      FileStorageRepository fileStorageRepository,
-      Set<Long> fileIds,
-      String callerEmail,
-      Vsum vsum) {
+      FileStorageRepository fileStorageRepository, Set<Long> fileIds, Long callerId, Vsum vsum) {
     return switch (this) {
       case UPLOADED_BY_CALLER ->
-          fileStorageRepository.findAttachableReactionFiles(fileIds, callerEmail, vsum);
+          fileStorageRepository.findAttachableReactionFiles(fileIds, callerId, vsum);
       case UPLOADED_BY_EDITORS ->
           fileStorageRepository.findReactionFilesAttachableByEditors(fileIds, vsum);
     };

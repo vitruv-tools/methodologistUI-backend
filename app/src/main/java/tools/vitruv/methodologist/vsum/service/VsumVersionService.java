@@ -151,20 +151,20 @@ public class VsumVersionService {
    * Publishes the VSUM's working copy: takes a snapshot of its build inputs and starts building it.
    * The snapshot becomes the next stable version once the build succeeds.
    *
-   * @param callerEmail the requesting user, who must be an owner or member of the VSUM
+   * @param callerId the requesting user, who must be an owner or member of the VSUM
    * @param vsumId the VSUM to publish
    * @return the build of the snapshot, to be followed through the build endpoints
    * @throws AccessDeniedException if the caller is a viewer or not part of the VSUM
    * @throws PublishInProgressException if an earlier publish of the VSUM is still building
    * @throws NotFoundException if the VSUM lacks the files needed for a build
    */
-  public VsumBuildResponse publish(String callerEmail, Long vsumId) {
+  public VsumBuildResponse publish(Long callerId, Long vsumId) {
     VsumBuildResponse build;
     try {
       build =
           snapshotTransaction.execute(
               status -> {
-                VsumUser publisher = findPublisher(callerEmail, vsumId);
+                VsumUser publisher = findPublisher(callerId, vsumId);
                 // Collected first: a publish that fails here must not cancel a running one.
                 VsumBuildInputs inputs = inputCollector.collect(publisher.getVsum());
                 releasePendingPublish(publisher.getVsum());
@@ -182,15 +182,15 @@ public class VsumVersionService {
   /**
    * Returns the newest stable version of the VSUM.
    *
-   * @param callerEmail the requesting user, who must be part of the VSUM
+   * @param callerId the requesting user, who must be part of the VSUM
    * @param vsumId the VSUM
    * @return the version with the highest number
    * @throws AccessDeniedException if the caller is not part of the VSUM
    * @throws NotFoundException if nothing has been published yet
    */
   @Transactional(readOnly = true)
-  public VsumVersionResponse findLatest(String callerEmail, Long vsumId) {
-    Vsum vsum = findMember(callerEmail, vsumId).getVsum();
+  public VsumVersionResponse findLatest(Long callerId, Long vsumId) {
+    Vsum vsum = findMember(callerId, vsumId).getVsum();
     return vsumVersionRepository
         .findFirstByVsumAndNumberIsNotNullOrderByNumberDesc(vsum)
         .map(vsumVersionMapper::toResponse)
@@ -200,7 +200,7 @@ public class VsumVersionService {
   /**
    * Returns what the newest stable version of the VSUM looks like on the canvas.
    *
-   * @param callerEmail the requesting user, who must be part of the VSUM; viewers are allowed
+   * @param callerId the requesting user, who must be part of the VSUM; viewers are allowed
    * @param vsumId the VSUM
    * @return the version's number, publisher, creation time, project and rule sets; the project
    *     carries the caller's role
@@ -209,8 +209,8 @@ public class VsumVersionService {
    *     published before its content was stored
    */
   @Transactional(readOnly = true)
-  public VsumVersionContentResponse findLatestContent(String callerEmail, Long vsumId) {
-    VsumUser caller = findMember(callerEmail, vsumId);
+  public VsumVersionContentResponse findLatestContent(Long callerId, Long vsumId) {
+    VsumUser caller = findMember(callerId, vsumId);
     VsumVersion version =
         vsumVersionRepository
             .findFirstByVsumAndNumberIsNotNullOrderByNumberDesc(caller.getVsum())
@@ -392,18 +392,17 @@ public class VsumVersionService {
         .build();
   }
 
-  private VsumUser findPublisher(String callerEmail, Long vsumId) {
-    VsumUser member = findMember(callerEmail, vsumId);
+  private VsumUser findPublisher(Long callerId, Long vsumId) {
+    VsumUser member = findMember(callerId, vsumId);
     if (member.getRole() == VsumRole.VIEWER) {
       throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
     }
     return member;
   }
 
-  private VsumUser findMember(String callerEmail, Long vsumId) {
+  private VsumUser findMember(Long callerId, Long vsumId) {
     return vsumUserRepository
-        .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-            vsumId, callerEmail)
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, callerId)
         .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
   }
 }

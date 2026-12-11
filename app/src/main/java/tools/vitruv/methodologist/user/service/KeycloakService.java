@@ -9,6 +9,7 @@ import jakarta.ws.rs.NotAuthorizedException;
 import jakarta.ws.rs.ProcessingException;
 import jakarta.ws.rs.WebApplicationException;
 import java.util.List;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.keycloak.representations.idm.CredentialRepresentation;
 import org.keycloak.representations.idm.UserRepresentation;
@@ -104,12 +105,11 @@ public class KeycloakService {
   /**
    * Assigns a role to a user in Keycloak.
    *
-   * @param username the username of the user
+   * @param keycloakId Keycloak's ID of the user, the {@code sub} claim of their tokens
    * @param role the role to assign
    */
-  public void assignUserRole(String username, String role) {
-    final UserRepresentation userRepresentation = getUserRepresentationOrThrow(username);
-    keycloakGateway.assignRealmRole(userRepresentation.getId(), role);
+  public void assignUserRole(String keycloakId, String role) {
+    keycloakGateway.assignRealmRole(keycloakId, role);
   }
 
   /**
@@ -135,7 +135,7 @@ public class KeycloakService {
     /* assign role user to the new user in keycloak, if not remove the created user */
     final String userName = keycloakUser.getUsername();
     try {
-      assignUserRole(userName, keycloakUser.getRole());
+      assignUserRole(getUserRepresentationOrThrow(userName).getId(), keycloakUser.getRole());
     } catch (RuntimeException any) {
       // Any failure must remove the half-created user again before it is rethrown.
       log.error("Assigning the role to a new Keycloak user failed, removing the user again", any);
@@ -173,14 +173,13 @@ public class KeycloakService {
   /**
    * Updates a user's editable profile names in Keycloak.
    *
-   * @param username the username of the user to update
+   * @param keycloakId Keycloak's ID of the user to update, the {@code sub} claim of their tokens
    * @param firstName the first name to persist
    * @param lastName the last name to persist
    */
   @Transactional
-  public void updateUserProfile(String username, String firstName, String lastName) {
-    final UserRepresentation userRepresentation = getUserRepresentationOrThrow(username);
-    keycloakGateway.updateUserProfile(userRepresentation.getId(), firstName, lastName);
+  public void updateUserProfile(String keycloakId, String firstName, String lastName) {
+    keycloakGateway.updateUserProfile(keycloakId, firstName, lastName);
   }
 
   /**
@@ -281,4 +280,24 @@ public class KeycloakService {
   public boolean existUserByEmail(String email) {
     return keycloakGateway.findUserByEmail(email).isPresent();
   }
+
+  /**
+   * Finds the Keycloak user who has the given email now.
+   *
+   * @param email the email to look up, matched exactly
+   * @return the user's Keycloak ID and username, or empty if no Keycloak user has the email
+   */
+  public Optional<KeycloakAccount> findAccountByEmail(String email) {
+    return keycloakGateway
+        .findUserByEmail(email)
+        .map(user -> new KeycloakAccount(user.getId(), user.getUsername()));
+  }
+
+  /**
+   * A Keycloak user's identity.
+   *
+   * @param id Keycloak's ID of the user, the {@code sub} claim of their tokens
+   * @param username the user's username
+   */
+  public record KeycloakAccount(String id, String username) {}
 }

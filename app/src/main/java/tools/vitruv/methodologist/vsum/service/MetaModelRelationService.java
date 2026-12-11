@@ -50,7 +50,7 @@ public class MetaModelRelationService {
    * Creates relations for the given requests. Requires a reaction file or a non-empty fine-granular
    * set.
    *
-   * @param callerEmail the email of the acting user
+   * @param callerId the ID of the acting user
    * @param vsum the VSUM to create relations for
    * @param requests the list of requests
    * @param reactionFileAccess whose reaction files may be attached
@@ -58,7 +58,7 @@ public class MetaModelRelationService {
    */
   @Transactional
   public Map<MetaModelRelationRequest, MetaModelRelation> create(
-      String callerEmail,
+      Long callerId,
       Vsum vsum,
       List<MetaModelRelationRequest> requests,
       ReactionFileAccess reactionFileAccess) {
@@ -66,14 +66,14 @@ public class MetaModelRelationService {
     if (requests != null) {
       requests.forEach(r -> map.put(r, null));
     }
-    return createOrUpdate(callerEmail, vsum, map, false, reactionFileAccess);
+    return createOrUpdate(callerId, vsum, map, false, reactionFileAccess);
   }
 
   /**
    * Updates relations for the given requests. Requires a reaction file or a non-empty fine-granular
    * set.
    *
-   * @param callerEmail the email of the acting user
+   * @param callerId the ID of the acting user
    * @param vsum the VSUM to update relations for
    * @param metaModelRelationRequestToRelation the map of requests to existing relations
    * @param reactionFileAccess whose reaction files may be attached
@@ -81,19 +81,19 @@ public class MetaModelRelationService {
    */
   @Transactional
   public Map<MetaModelRelationRequest, MetaModelRelation> update(
-      String callerEmail,
+      Long callerId,
       Vsum vsum,
       Map<MetaModelRelationRequest, MetaModelRelation> metaModelRelationRequestToRelation,
       ReactionFileAccess reactionFileAccess) {
     return createOrUpdate(
-        callerEmail, vsum, metaModelRelationRequestToRelation, true, reactionFileAccess);
+        callerId, vsum, metaModelRelationRequestToRelation, true, reactionFileAccess);
   }
 
   /**
    * Creates or updates relations for the given requests. Requires a reaction file or a non-empty
    * fine-granular set.
    *
-   * @param callerEmail the email of the acting user
+   * @param callerId the ID of the acting user
    * @param vsum the VSUM to create or update relations for
    * @param metaModelRelationRequestToRelation the map of requests to relations
    * @param allowUpdate whether to allow updates of existing relations
@@ -101,7 +101,7 @@ public class MetaModelRelationService {
    * @return a map of requests to created or updated relations
    */
   protected Map<MetaModelRelationRequest, MetaModelRelation> createOrUpdate(
-      String callerEmail,
+      Long callerId,
       Vsum vsum,
       Map<MetaModelRelationRequest, MetaModelRelation> metaModelRelationRequestToRelation,
       boolean allowUpdate,
@@ -135,7 +135,7 @@ public class MetaModelRelationService {
         reactionFileIds.isEmpty()
             ? Map.of()
             : reactionFileAccess
-                .findAttachable(fileStorageRepository, reactionFileIds, callerEmail, vsum)
+                .findAttachable(fileStorageRepository, reactionFileIds, callerId, vsum)
                 .stream()
                 .collect(Collectors.toMap(FileStorage::getId, fileStorage -> fileStorage));
 

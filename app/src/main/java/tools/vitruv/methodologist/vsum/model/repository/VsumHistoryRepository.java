@@ -105,7 +105,7 @@ public interface VsumHistoryRepository extends CrudRepository<VsumHistory, Long>
    * returned list will be empty if no matching records exist.
    *
    * @param vsumId the VSUM id to filter history records by
-   * @param callerEmail the email address of the VSUM owner
+   * @param callerId the ID of the VSUM owner
    * @return a list of {@link tools.vitruv.methodologist.vsum.model.VsumHistory} matching the VSUM
    *     id and user email, only for non-removed VSUMs and users, ordered by {@code createdAt}
    *     ascending; never {@code null}
@@ -114,9 +114,9 @@ public interface VsumHistoryRepository extends CrudRepository<VsumHistory, Long>
       """
           select v from VsumHistory v
           where v.vsum.id = ?1
-            and v.vsum.user.email = ?2
+            and v.vsum.user.id = ?2
             and v.vsum.user.removedAt is null
             and v.vsum.removedAt is null
           order by v.createdAt DESC""")
-  List<VsumHistory> getVsumHistories(Long vsumId, String callerEmail);
+  List<VsumHistory> getVsumHistories(Long vsumId, Long callerId);
 }

@@ -31,7 +31,7 @@ import tools.vitruv.methodologist.vsum.service.VsumUserService;
 @ExtendWith(MockitoExtension.class)
 class LspVsumAccessInterceptorTest {
 
-  private static final String EMAIL = "member@example.com";
+  private static final Long USER_ID = 1L;
 
   @Mock VsumUserService vsumUserService;
   @Mock ServerHttpResponse response;
@@ -48,7 +48,7 @@ class LspVsumAccessInterceptorTest {
 
   @Test
   void memberOfTheVsum_passes_andTheCheckedIdIsStored() {
-    when(vsumUserService.isMember(5L, EMAIL)).thenReturn(true);
+    when(vsumUserService.isMember(5L, USER_ID)).thenReturn(true);
 
     boolean allowed =
         interceptor.beforeHandshake(request("vsumId=5", loggedIn()), response, handler, attributes);
@@ -59,7 +59,7 @@ class LspVsumAccessInterceptorTest {
 
   @Test
   void nonMember_isForbidden_andNothingIsStored() {
-    when(vsumUserService.isMember(5L, EMAIL)).thenReturn(false);
+    when(vsumUserService.isMember(5L, USER_ID)).thenReturn(false);
 
     boolean allowed =
         interceptor.beforeHandshake(request("vsumId=5", loggedIn()), response, handler, attributes);
@@ -121,7 +121,8 @@ class LspVsumAccessInterceptorTest {
   }
 
   private static KeycloakAuthentication loggedIn() {
-    Jwt jwt = Jwt.withTokenValue("token").header("alg", "RS256").claim("email", EMAIL).build();
-    return new KeycloakAuthentication(jwt, List.of(new SimpleGrantedAuthority("ROLE_user")));
+    Jwt jwt = Jwt.withTokenValue("token").header("alg", "RS256").subject("member-sub").build();
+    return new KeycloakAuthentication(
+        jwt, List.of(new SimpleGrantedAuthority("ROLE_user")), USER_ID);
   }
 }

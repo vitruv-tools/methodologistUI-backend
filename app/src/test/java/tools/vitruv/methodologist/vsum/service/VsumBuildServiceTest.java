@@ -63,6 +63,7 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
 @ExtendWith(MockitoExtension.class)
 class VsumBuildServiceTest {
 
+  private static final Long CALLER_ID = 1L;
   private static final String EMAIL = "x@y.com";
   private static final Long VSUM_ID = 7L;
   private static final byte[] JAR = "FAKEJAR".getBytes(StandardCharsets.UTF_8);
@@ -94,6 +95,7 @@ class VsumBuildServiceTest {
     properties.setRetentionKeep(5);
 
     user = new User();
+    user.setId(CALLER_ID);
     user.setEmail(EMAIL);
     vsum = new Vsum();
     vsum.setId(VSUM_ID);
@@ -104,8 +106,8 @@ class VsumBuildServiceTest {
     lenient()
         .when(
             vsumUserRepository
-                .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                    VSUM_ID, EMAIL))
+                .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+                    VSUM_ID, CALLER_ID))
         .thenReturn(Optional.of(member));
 
     inputs =
@@ -130,12 +132,11 @@ class VsumBuildServiceTest {
     viewer.setVsum(vsum);
     viewer.setUser(user);
     viewer.setRole(VsumRole.VIEWER);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                VSUM_ID, EMAIL))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            VSUM_ID, CALLER_ID))
         .thenReturn(Optional.of(viewer));
 
-    assertThatThrownBy(() -> service.requestBuild(EMAIL, VSUM_ID, false))
+    assertThatThrownBy(() -> service.requestBuild(CALLER_ID, VSUM_ID, false))
         .isInstanceOf(AccessDeniedException.class);
 
     assertThat(builds).isEmpty();
@@ -145,7 +146,7 @@ class VsumBuildServiceTest {
 
   @Test
   void requestBuild_throwsAccessDenied_whenCallerIsNotAMember() {
-    assertThatThrownBy(() -> service.requestBuild("other@y.com", VSUM_ID, false))
+    assertThatThrownBy(() -> service.requestBuild(2L, VSUM_ID, false))
         .isInstanceOf(AccessDeniedException.class);
 
     assertThat(builds).isEmpty();
@@ -160,7 +161,7 @@ class VsumBuildServiceTest {
             inputs.ecores(), inputs.reactions(), inputs.constraints(), inputs.views()))
         .thenReturn(zip);
 
-    assertThat(service.generateProject(EMAIL, VSUM_ID)).isEqualTo(zip);
+    assertThat(service.generateProject(CALLER_ID, VSUM_ID)).isEqualTo(zip);
 
     assertThat(builds).isEmpty();
     verify(setupServiceApiHandler, never())
@@ -169,7 +170,7 @@ class VsumBuildServiceTest {
 
   @Test
   void generateProject_throwsAccessDenied_whenCallerIsNotAMember() {
-    assertThatThrownBy(() -> service.generateProject("other@y.com", VSUM_ID))
+    assertThatThrownBy(() -> service.generateProject(2L, VSUM_ID))
         .isInstanceOf(AccessDeniedException.class);
 
     verify(setupServiceApiHandler, never())
@@ -178,7 +179,7 @@ class VsumBuildServiceTest {
 
   @Test
   void requestBuild_startsABuild_thatStoresTheJarAsArtifact() {
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     assertThat(request.started()).isTrue();
     assertThat(request.build().getStatus()).isEqualTo(VsumBuildStatus.QUEUED);
@@ -198,7 +199,7 @@ class VsumBuildServiceTest {
         .buildVsumJarOrThrow(
             inputs.ecores(), inputs.reactions(), inputs.constraints(), inputs.views());
 
-    VsumBuildResponse response = service.findBuild(EMAIL, VSUM_ID, build.getId());
+    VsumBuildResponse response = service.findBuild(CALLER_ID, VSUM_ID, build.getId());
     assertThat(response.getStatus()).isEqualTo(VsumBuildStatus.SUCCEEDED);
     assertThat(response.isArtifactAvailable()).isTrue();
   }
@@ -207,7 +208,7 @@ class VsumBuildServiceTest {
   void requestBuild_reusesTheLatestSuccessfulBuildOfTheSameInputs() {
     VsumBuild existing = succeeded(inputs.fingerprint(), Instant.now());
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     assertThat(request.started()).isFalse();
     assertThat(request.build().getId()).isEqualTo(existing.getId());
@@ -220,7 +221,7 @@ class VsumBuildServiceTest {
   void requestBuild_buildsAgain_whenForced() {
     VsumBuild existing = succeeded(inputs.fingerprint(), Instant.now());
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, true);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, true);
 
     assertThat(request.started()).isTrue();
     assertThat(request.build().getId()).isNotEqualTo(existing.getId());
@@ -234,7 +235,7 @@ class VsumBuildServiceTest {
   void requestBuild_doesNotBuild_whenInputsChangedButAnOlderArtifactExists() {
     succeeded("0000000000000000000000000000000000000000000000000000000000000000", Instant.now());
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     assertThat(request.started()).isTrue();
     assertThat(builds).hasSize(2);
@@ -244,7 +245,7 @@ class VsumBuildServiceTest {
   void requestBuild_returnsTheInFlightBuildOfTheSameInputs() {
     VsumBuild running = save(build(inputs.fingerprint(), VsumBuildStatus.RUNNING, false));
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     assertThat(request.started()).isFalse();
     assertThat(request.build().getId()).isEqualTo(running.getId());
@@ -256,7 +257,7 @@ class VsumBuildServiceTest {
     when(setupServiceApiHandler.buildVsumJarOrThrow(anyList(), anyList(), anyList(), anyList()))
         .thenThrow(new SetupServiceException("boom"));
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     VsumBuild build = builds.get(request.build().getId());
     assertThat(build.getStatus()).isEqualTo(VsumBuildStatus.FAILED);
@@ -274,7 +275,7 @@ class VsumBuildServiceTest {
             new SetupServiceException(
                 "rejected", HttpStatus.BAD_REQUEST, "VSUM_REACTIONS_ERROR", List.of(PROBLEM)));
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     VsumBuild build = builds.get(request.build().getId());
     assertThat(build.getStatus()).isEqualTo(VsumBuildStatus.FAILED);
@@ -282,7 +283,7 @@ class VsumBuildServiceTest {
     assertThat(build.getErrorCode()).isEqualTo("VSUM_REACTIONS_ERROR");
     assertThat(build.getProblems()).containsExactly(PROBLEM);
 
-    VsumBuildResponse response = service.findBuild(EMAIL, VSUM_ID, build.getId());
+    VsumBuildResponse response = service.findBuild(CALLER_ID, VSUM_ID, build.getId());
     assertThat(response.getErrorCode()).isEqualTo("VSUM_REACTIONS_ERROR");
     assertThat(response.getProblems()).containsExactly(PROBLEM);
   }
@@ -295,7 +296,7 @@ class VsumBuildServiceTest {
               throw new TaskRejectedException("full");
             });
 
-    assertThatThrownBy(() -> service.requestBuild(EMAIL, VSUM_ID, false))
+    assertThatThrownBy(() -> service.requestBuild(CALLER_ID, VSUM_ID, false))
         .isInstanceOf(VsumBuildingException.class)
         .hasMessageContaining(VsumBuildService.QUEUE_FULL_ERROR);
 
@@ -322,11 +323,11 @@ class VsumBuildServiceTest {
   void requestBuild_recordsTheConstraintRuleSetsOfTheBuiltInputs() {
     when(inputCollector.collectConstraintRuleSetNames(vsum)).thenReturn(RULE_SETS);
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     VsumBuild build = builds.get(request.build().getId());
     assertThat(build.getConstraintRuleSets()).isEqualTo(RULE_SETS);
-    assertThat(service.findBuild(EMAIL, VSUM_ID, build.getId()).getConstraintRuleSets())
+    assertThat(service.findBuild(CALLER_ID, VSUM_ID, build.getId()).getConstraintRuleSets())
         .isEqualTo(RULE_SETS);
   }
 
@@ -335,7 +336,7 @@ class VsumBuildServiceTest {
     VsumBuild existing = succeeded(inputs.fingerprint(), Instant.now());
     when(inputCollector.collectConstraintRuleSetNames(vsum)).thenReturn(RULE_SETS);
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     assertThat(request.started()).isFalse();
     assertThat(request.build().getConstraintRuleSets()).isEqualTo(RULE_SETS);
@@ -347,7 +348,7 @@ class VsumBuildServiceTest {
     VsumBuild existing = succeeded(inputs.fingerprint(), Instant.now());
     existing.setConstraintRuleSets(List.of("Earlier"));
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     assertThat(request.build().getConstraintRuleSets()).containsExactly("Earlier");
     verify(inputCollector, never()).collectConstraintRuleSetNames(any());
@@ -386,7 +387,7 @@ class VsumBuildServiceTest {
             Instant.now().minusSeconds(60));
     FileStorage oldArtifact = old.getArtifact();
 
-    VsumBuildService.BuildRequest request = service.requestBuild(EMAIL, VSUM_ID, false);
+    VsumBuildService.BuildRequest request = service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     VsumBuild fresh = builds.get(request.build().getId());
     assertThat(fresh.getArtifact()).isNotNull();
@@ -394,7 +395,7 @@ class VsumBuildServiceTest {
     assertThat(old.getArtifact()).isNull();
     assertThat(deletedArtifacts).containsExactly(oldArtifact);
     verify(fileStorageRepository).delete(oldArtifact);
-    assertThat(service.findBuild(EMAIL, VSUM_ID, old.getId()).isArtifactAvailable()).isFalse();
+    assertThat(service.findBuild(CALLER_ID, VSUM_ID, old.getId()).isArtifactAvailable()).isFalse();
   }
 
   @Test
@@ -408,7 +409,7 @@ class VsumBuildServiceTest {
     adopter.setArtifact(old.getArtifact());
     adopter.setFinishedAt(Instant.now().minusSeconds(30));
 
-    service.requestBuild(EMAIL, VSUM_ID, false);
+    service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     // both older builds lose the reference (keep = 1), so the artifact is deleted exactly once
     assertThat(old.getArtifact()).isNull();
@@ -420,7 +421,7 @@ class VsumBuildServiceTest {
   void getArtifact_returnsTheJarOfASucceededBuild() {
     VsumBuild build = succeeded(inputs.fingerprint(), Instant.now());
 
-    assertThat(service.getArtifact(EMAIL, VSUM_ID, build.getId())).isEqualTo(JAR);
+    assertThat(service.getArtifact(CALLER_ID, VSUM_ID, build.getId())).isEqualTo(JAR);
   }
 
   @Test
@@ -434,9 +435,9 @@ class VsumBuildServiceTest {
     Long foreignId = foreign.getId();
     Long withoutArtifactId = withoutArtifact.getId();
 
-    assertThatThrownBy(() -> service.getArtifact(EMAIL, VSUM_ID, foreignId))
+    assertThatThrownBy(() -> service.getArtifact(CALLER_ID, VSUM_ID, foreignId))
         .isInstanceOf(NotFoundException.class);
-    assertThatThrownBy(() -> service.getArtifact(EMAIL, VSUM_ID, withoutArtifactId))
+    assertThatThrownBy(() -> service.getArtifact(CALLER_ID, VSUM_ID, withoutArtifactId))
         .isInstanceOf(NotFoundException.class);
   }
 
@@ -445,7 +446,7 @@ class VsumBuildServiceTest {
     save(build(inputs.fingerprint(), VsumBuildStatus.FAILED, false));
     save(build(inputs.fingerprint(), VsumBuildStatus.SUCCEEDED, false));
 
-    List<VsumBuildResponse> all = service.findAll(EMAIL, VSUM_ID, PageRequest.of(0, 20));
+    List<VsumBuildResponse> all = service.findAll(CALLER_ID, VSUM_ID, PageRequest.of(0, 20));
 
     assertThat(all).hasSize(2).allSatisfy(b -> assertThat(b.getVsumId()).isEqualTo(VSUM_ID));
   }
@@ -628,7 +629,7 @@ class VsumBuildServiceTest {
             Instant.now().minusSeconds(60));
     when(vsumVersionRepository.findBuildIdsByVsum(vsum)).thenReturn(Set.of(versionBuild.getId()));
 
-    service.requestBuild(EMAIL, VSUM_ID, false);
+    service.requestBuild(CALLER_ID, VSUM_ID, false);
 
     assertThat(versionBuild.getArtifact()).isNotNull();
     assertThat(deletedArtifacts).isEmpty();

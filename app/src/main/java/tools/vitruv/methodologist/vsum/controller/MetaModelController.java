@@ -57,9 +57,9 @@ public class MetaModelController {
   public ResponseTemplateDto<Void> create(
       KeycloakAuthentication authentication,
       @Valid @RequestBody MetaModelPostRequest metaModelPostRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     MetaModelService.MetaModelCreationResult result =
-        metaModelService.create(callerEmail, metaModelPostRequest);
+        metaModelService.create(callerId, metaModelPostRequest);
     return ResponseTemplateDto.<Void>builder().message(result.message()).build();
   }
 
@@ -67,9 +67,9 @@ public class MetaModelController {
    * Retrieves a paginated list of metamodels owned by the authenticated user, with optional
    * filtering criteria.
    *
-   * <p>The caller's email is extracted from the {@link KeycloakAuthentication} token, and the
-   * provided {@link MetaModelFilterRequest} is used to filter results. Results are returned in
-   * descending order of metamodel ID.
+   * <p>The caller's ID is taken from the {@link KeycloakAuthentication} token, and the provided
+   * {@link MetaModelFilterRequest} is used to filter results. Results are returned in descending
+   * order of metamodel ID.
    *
    * @param authentication the authentication object containing user identity information
    * @param metaModelFilterRequest request body with filter criteria for narrowing results
@@ -84,10 +84,10 @@ public class MetaModelController {
       @Valid @RequestBody MetaModelFilterRequest metaModelFilterRequest,
       @RequestParam(defaultValue = "0") int pageNumber,
       @RequestParam(defaultValue = "50") int pageSize) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     Pageable pageable = PageRequest.of(pageNumber, pageSize, Sort.by("id").descending());
     return ResponseTemplateDto.<List<MetaModelResponse>>builder()
-        .data(metaModelService.findAll(callerEmail, metaModelFilterRequest, pageable))
+        .data(metaModelService.findAll(callerId, metaModelFilterRequest, pageable))
         .build();
   }
 
@@ -102,8 +102,8 @@ public class MetaModelController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> delete(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    metaModelService.delete(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    metaModelService.delete(callerId, id);
     return ResponseTemplateDto.<Void>builder().message(META_MODEL_REMOVED_SUCCESSFULLY).build();
   }
 
@@ -134,8 +134,8 @@ public class MetaModelController {
       KeycloakAuthentication authentication,
       @PathVariable Long id,
       @Valid @RequestBody MetaModelPutRequest metaModelPutRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    metaModelService.update(callerEmail, id, metaModelPutRequest);
+    Long callerId = authentication.getUserId();
+    metaModelService.update(callerId, id, metaModelPutRequest);
     return ResponseTemplateDto.<Void>builder().message(META_MODEL_UPDATED_SUCCESSFULLY).build();
   }
 }

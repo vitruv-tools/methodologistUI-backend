@@ -14,15 +14,15 @@ import tools.vitruv.methodologist.vsum.model.Vsum;
 @Repository
 public interface VsumRepository extends CrudRepository<Vsum, Long> {
   /**
-   * Retrieves a {@link Vsum} by its ID and the owning user's email, ensuring that the entity has
-   * not been marked as removed.
+   * Retrieves a {@link Vsum} by its ID and the owning user's ID, ensuring that the entity has not
+   * been marked as removed.
    *
    * @param id the ID of the Vsum to retrieve
-   * @param email the email of the owning user
+   * @param userId the ID of the owning user
    * @return an Optional containing the Vsum if found and not removed, otherwise empty
    */
   @SuppressWarnings("checkstyle:MethodName")
-  Optional<Vsum> findByIdAndUser_emailAndRemovedAtIsNull(Long id, String email);
+  Optional<Vsum> findByIdAndUser_IdAndRemovedAtIsNull(Long id, Long userId);
 
   /**
    * Finds all {@link Vsum} entities that have been marked as removed before the given cutoff
@@ -56,11 +56,11 @@ public interface VsumRepository extends CrudRepository<Vsum, Long> {
    * email.
    *
    * @param id the id of the {@link Vsum} to retrieve
-   * @param callerEmail the email of the owning user
+   * @param callerId the ID of the owning user
    * @return an {@link Optional} containing the matching removed {@link Vsum} if present, otherwise
    *     empty
    */
   @SuppressWarnings("checkstyle:MethodName")
-  Optional<Vsum> findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-      Long id, String callerEmail);
+  Optional<Vsum> findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+      Long id, Long callerId);
 }

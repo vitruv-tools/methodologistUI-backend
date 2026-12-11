@@ -27,8 +27,7 @@ public class MetaModelSpecifications {
    * <ul>
    *   <li>\`ownedByUser\` — when {@code metaModelFilterRequest.getOwnedByUser()} is {@code null} or
    *       {@code true} the specification restricts results to metamodels whose owner's email equals
-   *       the supplied {@code callerEmail}. When {@code false} no owner-email restriction is
-   *       applied.
+   *       the supplied {@code callerId}. When {@code false} no owner restriction is applied.
    *   <li>\`name\` — if provided, performs a case-insensitive substring match against the metamodel
    *       name (the value is trimmed and wrapped with {\@code %} for LIKE).
    *   <li>\`description\` — if provided, performs a case-insensitive substring match against the
@@ -39,12 +38,12 @@ public class MetaModelSpecifications {
    *   <li>\`createdTo\` — if provided, includes metamodels with {@code createdAt <= createdTo}.
    * </ul>
    *
-   * @param callerEmail the email of the calling user used to restrict ownership when applicable
+   * @param callerId the ID of the calling user used to restrict ownership when applicable
    * @param metaModelFilterRequest filter values (may contain {@code null} fields to skip criteria)
    * @return a {@link Specification} combining all applicable predicates
    */
   public static Specification<MetaModel> buildSpecification(
-      String callerEmail, MetaModelFilterRequest metaModelFilterRequest) {
+      Long callerId, MetaModelFilterRequest metaModelFilterRequest) {
 
     return (root, query, cb) -> {
       List<Predicate> predicates = new ArrayList<>();
@@ -59,7 +58,7 @@ public class MetaModelSpecifications {
 
       if (metaModelFilterRequest.getOwnedByUser() == null
           || metaModelFilterRequest.getOwnedByUser()) {
-        predicates.add(cb.equal(root.get("user").get("email"), callerEmail));
+        predicates.add(cb.equal(root.get("user").get("id"), callerId));
       }
 
       if (metaModelFilterRequest.getName() != null) {

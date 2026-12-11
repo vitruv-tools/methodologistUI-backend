@@ -112,11 +112,9 @@ public class SecurityConfiguration {
       var authorities = grantedAuthoritiesConverter.convert(jwt);
 
       // The collaboration server's service account has no email and is not a platform user.
-      if (!isCollaborationService(authorities)) {
-        syncUser(jwt);
-      }
+      Long userId = isCollaborationService(authorities) ? null : syncUser(jwt);
 
-      return new KeycloakAuthentication(jwt, authorities);
+      return new KeycloakAuthentication(jwt, authorities, userId);
     };
   }
 
@@ -128,21 +126,23 @@ public class SecurityConfiguration {
    * <p>The violation is recognized by the row that now exists, not by the constraint's name:
    * Hibernate reads that name from PostgreSQL's error message, which depends on the server's
    * language.
+   *
+   * @return the ID of the user's row
    */
-  private void syncUser(Jwt jwt) {
+  private Long syncUser(Jwt jwt) {
     try {
-      syncWithKeycloak(jwt);
+      return syncWithKeycloak(jwt);
     } catch (DataIntegrityViolationException e) {
       if (!userService.existsByKeycloakId(jwt.getSubject())) {
         throw e;
       }
       log.info("Another request created the token's user at the same time; syncing it again");
-      syncWithKeycloak(jwt);
+      return syncWithKeycloak(jwt);
     }
   }
 
-  private void syncWithKeycloak(Jwt jwt) {
-    userService.syncWithKeycloak(
+  private Long syncWithKeycloak(Jwt jwt) {
+    return userService.syncWithKeycloak(
         jwt.getSubject(),
         jwt.getClaimAsString("email"),
         jwt.getClaimAsString("preferred_username"),

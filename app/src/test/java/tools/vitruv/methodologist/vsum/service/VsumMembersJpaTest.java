@@ -134,7 +134,7 @@ class VsumMembersJpaTest {
             publisher);
 
     transaction.executeWithoutResult(
-        status -> service.deleteMember(fixture.ownerEmail(), fixture.memberMembershipId()));
+        status -> service.deleteMember(fixture.ownerId(), fixture.memberMembershipId()));
 
     assertThat(vsumUserRepository.existsById(fixture.memberMembershipId())).isFalse();
     List<Long> remainingUserIds =
@@ -162,8 +162,7 @@ class VsumMembersJpaTest {
 
     VsumRole detailsRole =
         transaction.execute(
-            status ->
-                service.findVsumWithDetails(fixture.viewerEmail(), fixture.vsumId()).getRole());
+            status -> service.findVsumWithDetails(fixture.viewerId(), fixture.vsumId()).getRole());
     List<VsumMemberAccessResponse> members =
         transaction.execute(status -> service.findMembersForService(fixture.vsumId()));
 
@@ -197,13 +196,7 @@ class VsumMembersJpaTest {
     VsumUser memberMembership = membership(vsum, member, VsumRole.MEMBER);
 
     return new Fixture(
-        vsum.getId(),
-        owner.getId(),
-        owner.getEmail(),
-        member.getId(),
-        viewer.getId(),
-        viewer.getEmail(),
-        memberMembership.getId());
+        vsum.getId(), owner.getId(), member.getId(), viewer.getId(), memberMembership.getId());
   }
 
   /**
@@ -262,13 +255,7 @@ class VsumMembersJpaTest {
   }
 
   private record Fixture(
-      Long vsumId,
-      Long ownerId,
-      String ownerEmail,
-      Long memberId,
-      Long viewerId,
-      String viewerEmail,
-      Long memberMembershipId) {}
+      Long vsumId, Long ownerId, Long memberId, Long viewerId, Long memberMembershipId) {}
 
   /** Minimal application with only the data source, JPA and the repositories of members. */
   @SpringBootConfiguration

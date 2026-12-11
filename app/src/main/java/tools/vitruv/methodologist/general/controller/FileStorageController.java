@@ -70,8 +70,8 @@ public class FileStorageController {
           MultipartFile file,
       @PathVariable FileEnumType type)
       throws Exception {
-    String email = authentication.getParsedToken().getEmail();
-    FileStorageResponse response = fileStorageService.storeFile(email, file, type);
+    Long callerId = authentication.getUserId();
+    FileStorageResponse response = fileStorageService.storeFile(callerId, file, type);
 
     return ResponseTemplateDto.<FileStorageResponse>builder()
         .data(response)
@@ -108,8 +108,8 @@ public class FileStorageController {
           MultipartFile file,
       @PathVariable Long id)
       throws Exception {
-    String email = authentication.getParsedToken().getEmail();
-    FileStorageResponse response = fileStorageService.updateFile(email, id, file);
+    Long callerId = authentication.getUserId();
+    FileStorageResponse response = fileStorageService.updateFile(callerId, id, file);
 
     return ResponseTemplateDto.<FileStorageResponse>builder()
         .data(response)
@@ -149,9 +149,9 @@ public class FileStorageController {
           MultipartFile file,
       @PathVariable Long id)
       throws IOException {
-    String email = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     FileStorageResponse response =
-        fileStorageService.updateFile(email, id, FileEnumType.NEO_JOIN, file);
+        fileStorageService.updateFile(callerId, id, FileEnumType.NEO_JOIN, file);
 
     return ResponseTemplateDto.<FileStorageResponse>builder()
         .data(response)
@@ -171,8 +171,8 @@ public class FileStorageController {
   @PreAuthorize("hasRole('user')")
   public ResponseEntity<ByteArrayResource> download(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    FileStorage f = fileStorageService.getReadableFile(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    FileStorage f = fileStorageService.getReadableFile(callerId, id);
     byte[] bytes = f.getData();
     return ResponseEntity.ok()
         .contentType(
@@ -194,8 +194,8 @@ public class FileStorageController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> remove(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    fileStorageService.remove(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    fileStorageService.remove(callerId, id);
     return ResponseTemplateDto.<Void>builder().message(FILE_REMOVED_SUCCESSFULLY).build();
   }
 }

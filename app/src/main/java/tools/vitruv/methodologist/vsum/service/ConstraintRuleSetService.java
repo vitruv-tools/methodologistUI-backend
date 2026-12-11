@@ -43,13 +43,13 @@ public class ConstraintRuleSetService {
   /**
    * Returns all rule sets for the given VSUM.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @return list of rule set responses
    */
   @Transactional(readOnly = true)
-  public List<RuleSetResponse> findAll(String callerEmail, Long vsumId) {
-    User user = resolveUser(callerEmail);
+  public List<RuleSetResponse> findAll(Long callerId, Long vsumId) {
+    User user = resolveUser(callerId);
     resolveAccessibleVsum(user, vsumId);
     return ruleSetRepository.findByVsumId(vsumId).stream().map(this::toResponse).toList();
   }
@@ -57,14 +57,14 @@ public class ConstraintRuleSetService {
   /**
    * Creates a new rule set for the given VSUM.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param request the creation request
    * @return the created rule set response
    */
   @Transactional
-  public RuleSetResponse create(String callerEmail, Long vsumId, RuleSetPostRequest request) {
-    User user = resolveUser(callerEmail);
+  public RuleSetResponse create(Long callerId, Long vsumId, RuleSetPostRequest request) {
+    User user = resolveUser(callerId);
     Vsum vsum = resolveEditableVsum(user, vsumId);
 
     String content = request.oclContent() != null ? request.oclContent() : "";
@@ -85,7 +85,7 @@ public class ConstraintRuleSetService {
   /**
    * Updates an existing rule set.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param ruleSetId the rule set ID
    * @param request the update request
@@ -93,8 +93,8 @@ public class ConstraintRuleSetService {
    */
   @Transactional
   public RuleSetResponse update(
-      String callerEmail, Long vsumId, Long ruleSetId, RuleSetPutRequest request) {
-    final User user = resolveUser(callerEmail);
+      Long callerId, Long vsumId, Long ruleSetId, RuleSetPutRequest request) {
+    final User user = resolveUser(callerId);
     resolveEditableVsum(user, vsumId);
     ConstraintRuleSet ruleSet =
         ruleSetRepository
@@ -121,13 +121,13 @@ public class ConstraintRuleSetService {
   /**
    * Deletes a rule set by ID.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param ruleSetId the rule set ID to delete
    */
   @Transactional
-  public void delete(String callerEmail, Long vsumId, Long ruleSetId) {
-    User user = resolveUser(callerEmail);
+  public void delete(Long callerId, Long vsumId, Long ruleSetId) {
+    User user = resolveUser(callerId);
     resolveEditableVsum(user, vsumId);
     ConstraintRuleSet ruleSet =
         ruleSetRepository
@@ -184,9 +184,9 @@ public class ConstraintRuleSetService {
     }
   }
 
-  private User resolveUser(String email) {
+  private User resolveUser(Long callerId) {
     return userRepository
-        .findByEmailIgnoreCaseAndRemovedAtIsNull(email)
+        .findByIdAndRemovedAtIsNull(callerId)
         .orElseThrow(UnauthorizedException::new);
   }
 
