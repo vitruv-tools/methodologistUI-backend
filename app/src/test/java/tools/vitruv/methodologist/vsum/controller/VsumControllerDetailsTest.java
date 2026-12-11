@@ -37,7 +37,6 @@ import tools.vitruv.methodologist.exception.GlobalExceptionHandlerController;
 import tools.vitruv.methodologist.user.service.UserService;
 import tools.vitruv.methodologist.vsum.VsumRole;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
-import tools.vitruv.methodologist.vsum.service.VsumDeploymentBundleService;
 import tools.vitruv.methodologist.vsum.service.VsumService;
 
 /**
@@ -53,7 +52,6 @@ class VsumControllerDetailsTest {
   @Autowired WebApplicationContext context;
 
   @MockitoBean VsumService vsumService;
-  @MockitoBean VsumDeploymentBundleService vsumDeploymentBundleService;
   @MockitoBean UserService userService;
   @MockitoBean JwtDecoder jwtDecoder;
 

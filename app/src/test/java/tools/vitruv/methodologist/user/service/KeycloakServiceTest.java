@@ -2,6 +2,7 @@ package tools.vitruv.methodologist.user.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static tools.vitruv.methodologist.messages.Error.KEYCLOAK_USER_REJECTED_ERROR;
 import static tools.vitruv.methodologist.messages.Error.USER_WRONG_PASSWORD_ERROR;
 
 import jakarta.ws.rs.BadRequestException;
@@ -21,6 +22,7 @@ import org.keycloak.representations.idm.UserRepresentation;
 import org.springframework.http.HttpStatus;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UncheckedRuntimeException;
+import tools.vitruv.methodologist.exception.UsernameExistsException;
 import tools.vitruv.methodologist.user.controller.dto.KeycloakUser;
 
 class KeycloakServiceTest {
@@ -63,15 +65,42 @@ class KeycloakServiceTest {
   }
 
   @Test
-  void createUser_throwsClientError_whenKeycloakDoesNotCreateUser() {
+  void createUser_throwsBadRequest_whenKeycloakRejectsTheUserDetails() {
     keycloakGateway.creationResult =
         new KeycloakGateway.UserCreationResult(HttpStatus.BAD_REQUEST.value(), "Bad Request");
     final KeycloakUser keycloakUser = createKeycloakUser();
 
     assertThatThrownBy(() -> keycloakService.createUser(keycloakUser))
-        .isInstanceOf(ClientErrorException.class);
+        .isInstanceOf(BadRequestException.class)
+        .hasMessage(KEYCLOAK_USER_REJECTED_ERROR);
 
     assertThat(keycloakGateway.createdUserRepresentation).isNotNull();
+    assertThat(keycloakGateway.assignedRole).isNull();
+  }
+
+  @Test
+  void createUser_throwsUsernameExists_whenKeycloakReportsAConflict() {
+    keycloakGateway.creationResult =
+        new KeycloakGateway.UserCreationResult(HttpStatus.CONFLICT.value(), "Conflict");
+    final KeycloakUser keycloakUser = createKeycloakUser();
+
+    assertThatThrownBy(() -> keycloakService.createUser(keycloakUser))
+        .isInstanceOf(UsernameExistsException.class);
+
+    assertThat(keycloakGateway.assignedRole).isNull();
+  }
+
+  @Test
+  void createUser_throwsServerError_whenKeycloakFails() {
+    keycloakGateway.creationResult =
+        new KeycloakGateway.UserCreationResult(
+            HttpStatus.INTERNAL_SERVER_ERROR.value(), "Internal Server Error");
+    final KeycloakUser keycloakUser = createKeycloakUser();
+
+    assertThatThrownBy(() -> keycloakService.createUser(keycloakUser))
+        .isInstanceOf(WebApplicationException.class)
+        .isNotInstanceOf(ClientErrorException.class);
+
     assertThat(keycloakGateway.assignedRole).isNull();
   }
 

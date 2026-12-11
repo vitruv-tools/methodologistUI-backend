@@ -70,35 +70,16 @@ public class VsumDeploymentBundleService {
    */
   private static final FileAttribute<?>[] OWNER_ONLY_DIRECTORY = ownerOnlyDirectoryAttributes();
 
-  VsumBuildService vsumBuildService;
   ResourceLoader resourceLoader;
 
   /**
-   * Builds the VSUM and packages the resulting fat JAR together with the {@code deployment}
-   * resource package into a single ZIP archive that the user can run locally.
+   * Packages an already built fat JAR together with the {@code deployment} resource package into a
+   * single ZIP archive that the user can run locally.
    *
    * <p>The {@code deployment} package holds the launcher scripts and documentation needed to start
    * the application; adding a file there is enough to have it shipped in the bundle, no code change
    * is required. Launcher scripts are stored with the POSIX executable bit set so that they can be
    * started directly after extraction on macOS and Linux.
-   *
-   * <p>Access to the VSUM is validated by {@link VsumBuildService#buildAndWait(Long, Long)}, whose
-   * exceptions are propagated unchanged.
-   *
-   * @param callerId ID of the requesting user
-   * @param id the VSUM identifier
-   * @return the deployment bundle as ZIP bytes
-   * @throws org.springframework.security.access.AccessDeniedException if the user is not authorized
-   *     for this VSUM
-   * @throws BuildArtifactCreationException if the archive cannot be assembled
-   */
-  public byte[] createDeploymentBundle(Long callerId, Long id) {
-    return createDeploymentBundle(vsumBuildService.buildAndWait(callerId, id));
-  }
-
-  /**
-   * Packages an already built fat JAR together with the {@code deployment} resource package into
-   * the deployment bundle, see {@link #createDeploymentBundle(Long, Long)}.
    *
    * @param jar the built fat JAR bytes
    * @return the deployment bundle as ZIP bytes
