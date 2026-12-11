@@ -280,36 +280,44 @@ public class UserService {
   /**
    * Synchronizes a user account with Keycloak, creating or updating the user as needed.
    *
-   * <p>Searches for an existing, non-removed user by username. If found, updates the user's email.
-   * If not found, creates a new user with the provided credentials, marking them as verified by
-   * default with the USER role.
+   * <p>Searches for the non-removed user with the given Keycloak ID, then for a non-removed user
+   * without a Keycloak ID by username, which finds rows created before users were matched by that
+   * ID and rows created by sign-up. If found, stores the Keycloak ID and updates the user's email
+   * and username, which Keycloak owns, so a user renamed in Keycloak keeps their row. If not found,
+   * creates a new user with the provided credentials, marking them as verified by default with the
+   * USER role.
    *
    * <p>After the user is persisted, the Keycloak user role is assigned or updated for the given
    * username to synchronize role information across systems.
    *
    * <p>This method is transactional and ensures atomic creation/update of the user entity and role
-   * assignment.
+   * assignment. Only one active user may have a Keycloak ID: if two calls create the same new user
+   * at the same time, one of them fails with a {@link
+   * org.springframework.dao.DataIntegrityViolationException} and finds that user when called again.
    *
+   * @param keycloakId Keycloak's ID of the user, the {@code sub} claim of their token
    * @param email the email address of the user to sync or create
-   * @param username the unique username of the user to sync or create (used for lookup and role
-   *     assignment)
+   * @param username the username of the user to sync or create (used for role assignment)
    * @param firstName the first name of the user
    * @param lastName the last name of the user
-   * @throws IllegalArgumentException if any parameter is null
+   * @throws IllegalArgumentException if any parameter is null or blank
    * @see KeycloakService#assignUserRole(String, String)
    */
   @Transactional
-  public void syncWithKeycloak(String email, String username, String firstName, String lastName) {
-    validateSyncParameters(email, username, firstName, lastName);
+  public void syncWithKeycloak(
+      String keycloakId, String email, String username, String firstName, String lastName) {
+    validateSyncParameters(keycloakId, email, username, firstName, lastName);
 
     Optional<User> existingUser =
-        userRepository.findByUsernameIgnoreCaseAndRemovedAtIsNull(username);
+        userRepository
+            .findByKeycloakIdAndRemovedAtIsNull(keycloakId)
+            .or(() -> userRepository.findOldestWithoutKeycloakIdByUsername(username));
     boolean isNewUser = existingUser.isEmpty();
 
     User userToSave =
         existingUser
-            .map(user -> updateExistingUser(user, email))
-            .orElseGet(() -> createNewUser(email, username, firstName, lastName));
+            .map(user -> updateExistingUser(user, keycloakId, email, username))
+            .orElseGet(() -> createNewUser(keycloakId, email, username, firstName, lastName));
 
     userRepository.save(userToSave);
     keycloakService.assignUserRole(username, userToSave.getRoleType().getName());
@@ -320,8 +328,21 @@ public class UserService {
   }
 
   /**
+   * Checks whether a non-removed user has the given Keycloak ID, for example because another
+   * request created the user.
+   *
+   * @param keycloakId Keycloak's ID of the user, the {@code sub} claim of their token
+   * @return {@code true} if a user that is not removed has the ID
+   */
+  @Transactional(readOnly = true)
+  public boolean existsByKeycloakId(String keycloakId) {
+    return userRepository.existsByKeycloakIdAndRemovedAtIsNull(keycloakId);
+  }
+
+  /**
    * Validates the required parameters for the sync with Keycloak operation.
    *
+   * @param keycloakId the Keycloak ID to validate
    * @param email the email address to validate
    * @param username the username to validate
    * @param firstName the first name to validate
@@ -329,7 +350,10 @@ public class UserService {
    * @throws IllegalArgumentException if any parameter is null or blank
    */
   private void validateSyncParameters(
-      String email, String username, String firstName, String lastName) {
+      String keycloakId, String email, String username, String firstName, String lastName) {
+    if (keycloakId == null || keycloakId.isBlank()) {
+      throw new IllegalArgumentException("Keycloak ID cannot be null or blank");
+    }
     if (email == null || email.isBlank()) {
       throw new IllegalArgumentException("Email cannot be null or blank");
     }
@@ -348,25 +372,37 @@ public class UserService {
    * Updates an existing user with Keycloak-owned identity information.
    *
    * @param user the existing user to update
+   * @param keycloakId Keycloak's ID of the user, stored if the user has none yet
    * @param email the new email address
+   * @param username the new username
    * @return the updated user entity
    */
-  private User updateExistingUser(User user, String email) {
+  private User updateExistingUser(User user, String keycloakId, String email, String username) {
+    if (user.getKeycloakId() == null) {
+      // Found by username. When this no longer appears, the username fallback can go (#472).
+      AuditLog.afterCommit(
+          () -> log.info("User {} was matched by username and got its Keycloak ID", user.getId()));
+    }
+    user.setKeycloakId(keycloakId);
     user.setEmail(email);
+    user.setUsername(username);
     return user;
   }
 
   /**
    * Creates a new user with the provided information, marked as verified by default with USER role.
    *
+   * @param keycloakId Keycloak's ID of the new user
    * @param email the email address for the new user
    * @param username the username for the new user
    * @param firstName the first name for the new user
    * @param lastName the last name for the new user
    * @return a new user entity (not yet persisted)
    */
-  private User createNewUser(String email, String username, String firstName, String lastName) {
+  private User createNewUser(
+      String keycloakId, String email, String username, String firstName, String lastName) {
     return User.builder()
+        .keycloakId(keycloakId)
         .email(email)
         .firstName(firstName)
         .lastName(lastName)
