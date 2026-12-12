@@ -5,11 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -34,6 +36,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.PlatformTransactionManager;
+import tools.vitruv.methodologist.apihandler.CollaborationServiceApiHandler;
+import tools.vitruv.methodologist.exception.LatestChangesNotSavedException;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.PublishInProgressException;
 import tools.vitruv.methodologist.general.FileEnumType;
@@ -90,6 +94,7 @@ class VsumVersionServiceTest {
   @Mock private PlatformTransactionManager transactionManager;
   @Mock private VsumService vsumService;
   @Mock private ConstraintRuleSetRepository constraintRuleSetRepository;
+  @Mock private CollaborationServiceApiHandler collaborationServiceApiHandler;
 
   private final AtomicLong fileIds = new AtomicLong(1000);
 
@@ -184,7 +189,8 @@ class VsumVersionServiceTest {
             constraintRuleSetRepository,
             MAPPER,
             TIMEOUT_SECONDS,
-            transactionManager);
+            transactionManager,
+            collaborationServiceApiHandler);
   }
 
   @Test
@@ -336,6 +342,7 @@ class VsumVersionServiceTest {
 
     verify(vsumBuildService, never()).queue(any(), any(), anyString());
     verify(vsumBuildService, never()).submit(anyLong());
+    verifyNoInteractions(collaborationServiceApiHandler);
   }
 
   @Test
@@ -344,6 +351,31 @@ class VsumVersionServiceTest {
         .isInstanceOf(AccessDeniedException.class);
 
     verify(vsumBuildService, never()).queue(any(), any(), anyString());
+    verifyNoInteractions(collaborationServiceApiHandler);
+  }
+
+  @Test
+  void publish_savesTheLatestChangesOfTheSharedDocument_beforeTakingTheSnapshot() {
+    service.publish(EMAIL, VSUM_ID);
+
+    InOrder order = inOrder(collaborationServiceApiHandler, inputCollector);
+    order.verify(collaborationServiceApiHandler).requestFlush(VSUM_ID);
+    order.verify(inputCollector).collect(vsum);
+  }
+
+  @Test
+  void publish_isRejected_whenTheLatestChangesCouldNotBeSaved() {
+    doThrow(new LatestChangesNotSavedException("View names must be unique"))
+        .when(collaborationServiceApiHandler)
+        .requestFlush(VSUM_ID);
+
+    assertThatThrownBy(() -> service.publish(EMAIL, VSUM_ID))
+        .isInstanceOf(LatestChangesNotSavedException.class)
+        .hasMessage("The latest changes could not be saved: View names must be unique");
+
+    verifyNoInteractions(inputCollector);
+    verify(vsumVersionRepository, never()).save(any());
+    verify(vsumBuildService, never()).submit(anyLong());
   }
 
   @Test

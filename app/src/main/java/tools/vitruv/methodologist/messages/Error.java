@@ -13,6 +13,8 @@ public class Error {
   public static final String VSUM_VERSION_NOT_FOUND_ERROR = "Vsum version";
   public static final String PUBLISH_IN_PROGRESS_ERROR =
       "This project is already being published, please wait until that build has finished.";
+  public static final String LATEST_CHANGES_NOT_SAVED_ERROR =
+      "The latest changes could not be saved: %s";
   public static final String USER_DOES_NOT_HAVE_ACCESS = "You don't have access";
   public static final String VIEW_FILE_ID_NOT_FOUND_ERROR = "View file id";
   public static final String VIEW_NAME_NOT_UNIQUE_ERROR =

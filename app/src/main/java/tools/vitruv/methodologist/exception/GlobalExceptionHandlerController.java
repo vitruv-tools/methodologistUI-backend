@@ -203,6 +203,27 @@ public class GlobalExceptionHandlerController {
   }
 
   /**
+   * Handles {@link LatestChangesNotSavedException} thrown when a VSUM is published but the
+   * collaboration server could not save the latest changes of its shared document.
+   *
+   * <p>Responds with HTTP 422 (Unprocessable Entity), not 409: clients read a 409 of a publish as
+   * "a publish is already running". Returns an {@link ErrorResponse} with the message, which
+   * contains the reason, and the request path.
+   *
+   * @param ex the thrown {@code LatestChangesNotSavedException}
+   * @param handlerMethod the controller method where the exception was raised
+   * @param request the current {@code ServletWebRequest}
+   * @return a standardized {@code ErrorResponse} saying why the changes could not be saved
+   */
+  @ExceptionHandler(value = LatestChangesNotSavedException.class)
+  @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+  @ResponseBody
+  public ErrorResponse latestChangesNotSavedException(
+      LatestChangesNotSavedException ex, HandlerMethod handlerMethod, ServletWebRequest request) {
+    return messageResponse(ex, request);
+  }
+
+  /**
    * Handles {@link VerificationCodeException} thrown during verification flows.
    *
    * <p>Responds with HTTP 400 (Bad Request) and returns an {@link ErrorResponse} containing: - a

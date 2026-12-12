@@ -113,6 +113,14 @@ send no notification; they were closed when they were moved to the trash. The co
 document only after the backend's internal details endpoint answers `404` for it, so a close that arrives late, e.g.
 after the project was restored, does no harm.
 
+Before a publish takes its snapshot, the backend sends `POST {collaboration.url}/internal/projects/{id}/flush` the
+same way, after checking that the caller may publish, and waits for the answer. The collaboration server writes the
+project's latest changes back right away instead of seconds later, so the published version includes the last edits
+made on the canvas. If they cannot be written back, it answers `409` with the reason, and the publish is rejected
+with `422` and the message "The latest changes could not be saved: ‹reason›" (not `409`, which clients read as "a
+publish is already running"). Other failures are retried like the notifications. **Deploy the collaboration server
+first:** an older one answers `404`, and every publish fails until it is updated.
+
 After the owner removes a member or viewer from a project, the backend sends
 `POST {collaboration.url}/internal/projects/{id}/check-access` the same way. After a user removes their own account,
 it sends `POST {collaboration.url}/internal/users/{id}/check-access` with the backend's user ID, one notification
