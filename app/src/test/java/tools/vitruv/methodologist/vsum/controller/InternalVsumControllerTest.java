@@ -57,6 +57,7 @@ import tools.vitruv.methodologist.vsum.service.VsumVersionService;
 @SpringBootTest(classes = InternalVsumControllerTest.TestApplication.class)
 class InternalVsumControllerTest {
   private static final String CALLER_EMAIL = "alice@example.com";
+  private static final String CALLER_SUB = "alice-keycloak-id";
   private static final String INTERNAL_DETAILS_URL = "/api/internal/v1/vsums/7/details";
   private static final String INTERNAL_SYNC_URL = "/api/internal/v1/vsums/7/sync-changes";
   private static final String INTERNAL_MEMBERS_URL = "/api/internal/v1/vsums/7/members";
@@ -246,7 +247,7 @@ class InternalVsumControllerTest {
         .perform(get(USER_DETAILS_URL).header(HttpHeaders.AUTHORIZATION, "Bearer user-token"))
         .andExpect(status().isOk());
 
-    verify(userService).syncWithKeycloak(CALLER_EMAIL, "alice", "Alice", "Example");
+    verify(userService).syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Example");
   }
 
   private static MockHttpServletRequestBuilder syncRequest(String url) {
@@ -294,6 +295,7 @@ class InternalVsumControllerTest {
   private static Jwt userJwt(String token) {
     return Jwt.withTokenValue(token)
         .header("alg", "RS256")
+        .subject(CALLER_SUB)
         .claim("email", CALLER_EMAIL)
         .claim("preferred_username", "alice")
         .claim("given_name", "Alice")

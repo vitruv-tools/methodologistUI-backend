@@ -2,10 +2,12 @@ package tools.vitruv.methodologist.config;
 
 import java.util.Collection;
 import java.util.List;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -27,6 +29,7 @@ import tools.vitruv.methodologist.user.service.UserService;
  * <p>Configures CORS, stateless session management, and JWT-based OAuth2 resource server support.
  * Method security is enabled via annotations.
  */
+@Slf4j
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity(jsr250Enabled = true, prePostEnabled = true)
@@ -110,15 +113,41 @@ public class SecurityConfiguration {
 
       // The collaboration server's service account has no email and is not a platform user.
       if (!isCollaborationService(authorities)) {
-        userService.syncWithKeycloak(
-            jwt.getClaimAsString("email"),
-            jwt.getClaimAsString("preferred_username"),
-            jwt.getClaimAsString("given_name"),
-            jwt.getClaimAsString("family_name"));
+        syncUser(jwt);
       }
 
       return new KeycloakAuthentication(jwt, authorities);
     };
+  }
+
+  /**
+   * Creates or updates the token's user. The first requests of a new user may arrive at the same
+   * time and all try to create its row; only one succeeds, since a Keycloak ID is unique, and the
+   * others find that row when they try again. Any other integrity violation is thrown.
+   *
+   * <p>The violation is recognized by the row that now exists, not by the constraint's name:
+   * Hibernate reads that name from PostgreSQL's error message, which depends on the server's
+   * language.
+   */
+  private void syncUser(Jwt jwt) {
+    try {
+      syncWithKeycloak(jwt);
+    } catch (DataIntegrityViolationException e) {
+      if (!userService.existsByKeycloakId(jwt.getSubject())) {
+        throw e;
+      }
+      log.info("Another request created the token's user at the same time; syncing it again");
+      syncWithKeycloak(jwt);
+    }
+  }
+
+  private void syncWithKeycloak(Jwt jwt) {
+    userService.syncWithKeycloak(
+        jwt.getSubject(),
+        jwt.getClaimAsString("email"),
+        jwt.getClaimAsString("preferred_username"),
+        jwt.getClaimAsString("given_name"),
+        jwt.getClaimAsString("family_name"));
   }
 
   private static boolean isCollaborationService(Collection<GrantedAuthority> authorities) {
