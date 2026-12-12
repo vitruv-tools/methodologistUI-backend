@@ -13,6 +13,7 @@ import tools.vitruv.methodologist.config.CollaborationReloadConfig;
 import tools.vitruv.methodologist.general.event.UserRemovedEvent;
 import tools.vitruv.methodologist.general.event.VsumAccessChangedEvent;
 import tools.vitruv.methodologist.general.event.VsumChangedByUserEvent;
+import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.event.VsumRemovedEvent;
 
 /**
@@ -20,7 +21,9 @@ import tools.vitruv.methodologist.general.event.VsumRemovedEvent;
  * so the collaboration server's next writeback does not undo the change, and to close a VSUM after
  * it was moved to the trash or deleted, so its users stop editing it. After a member was removed
  * from a VSUM, or a user removed their account, it tells the collaboration server to check the open
- * connections of that VSUM or user again, so users who lost access stop editing.
+ * connections of that VSUM or user again, so users who lost access stop editing. After a publish of
+ * a VSUM started or ended, it tells the collaboration server to fetch the VSUM's publish status
+ * again, so everyone who has the project open sees it.
  *
  * <p>The notifications are sent in the background, so the user's request does not wait for them,
  * and in the order of the commits. Each is sent at most once per committed change; a rolled-back
@@ -96,6 +99,18 @@ public class CollaborationReloadListener {
   }
 
   /**
+   * Schedules the publish status notification of the published VSUM. Runs only after the start or
+   * end of the publish has been committed; does nothing if the collaboration integration is
+   * disabled.
+   *
+   * @param event the committed start or end of a publish
+   */
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onVsumPublishStatusChanged(VsumPublishStatusChangedEvent event) {
+    schedule("Publish status", VSUM, event.vsumId(), this::notifyPublishStatusChanged);
+  }
+
+  /**
    * Runs the notification on the executor.
    *
    * @param notification the kind of notification, for the log
@@ -152,6 +167,18 @@ public class CollaborationReloadListener {
       log.debug("Collaboration server asked to check the access of user {}", userId);
     } catch (RuntimeException e) {
       log.warn("Collaboration server could not be asked to check the access of user {}", userId, e);
+    }
+  }
+
+  void notifyPublishStatusChanged(Long vsumId) {
+    try {
+      collaborationServiceApiHandler.notifyPublishStatusChanged(vsumId);
+      log.debug("Collaboration server told that the publish status of VSUM {} changed", vsumId);
+    } catch (RuntimeException e) {
+      log.warn(
+          "Collaboration server could not be told that the publish status of VSUM {} changed",
+          vsumId,
+          e);
     }
   }
 }

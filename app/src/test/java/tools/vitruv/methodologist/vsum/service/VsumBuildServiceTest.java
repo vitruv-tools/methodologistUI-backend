@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -41,6 +43,7 @@ import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.SetupServiceException;
 import tools.vitruv.methodologist.exception.VsumBuildingException;
 import tools.vitruv.methodologist.general.FileEnumType;
+import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.general.model.repository.FileStorageRepository;
 import tools.vitruv.methodologist.user.model.User;
@@ -78,6 +81,7 @@ class VsumBuildServiceTest {
   @Mock private VsumBuildInputCollector inputCollector;
   @Mock private SetupServiceApiHandler setupServiceApiHandler;
   @Mock private PlatformTransactionManager transactionManager;
+  @Mock private ApplicationEventPublisher applicationEventPublisher;
 
   private final VsumBuildProperties properties = new VsumBuildProperties();
   private final Map<Long, VsumBuild> builds = new LinkedHashMap<>();
@@ -504,6 +508,29 @@ class VsumBuildServiceTest {
             version.getConstraints(),
             version.getViews());
     assertThat(version.getNumber()).isEqualTo(3);
+    verify(applicationEventPublisher).publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
+  }
+
+  @Test
+  void runBuild_announcesNothing_forABuildWithoutVersion() {
+    VsumBuild build = service.queue(vsum, user, "working copy");
+
+    service.runBuild(build.getId());
+
+    assertThat(build.getStatus()).isEqualTo(VsumBuildStatus.SUCCEEDED);
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void runBuild_announcesNothing_whenABuildWithoutVersionFails() {
+    VsumBuild build = service.queue(vsum, user, "working copy");
+    when(setupServiceApiHandler.buildVsumJarOrThrow(anyList(), anyList(), anyList(), anyList()))
+        .thenThrow(new SetupServiceException("boom"));
+
+    service.runBuild(build.getId());
+
+    assertThat(build.getStatus()).isEqualTo(VsumBuildStatus.FAILED);
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
@@ -518,6 +545,7 @@ class VsumBuildServiceTest {
 
     assertThat(build.getArtifact()).isSameAs(twin.getArtifact());
     assertThat(version.getNumber()).isEqualTo(1);
+    verify(applicationEventPublisher).publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
   }
 
   @Test
@@ -564,6 +592,7 @@ class VsumBuildServiceTest {
     assertThat(version.getNumber()).isNull();
     verify(vsumVersionRepository).delete(version);
     verify(fileStorageRepository).deleteAll(version.allFiles());
+    verify(applicationEventPublisher).publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
   }
 
   @Test
@@ -586,6 +615,8 @@ class VsumBuildServiceTest {
     assertThat(build.getArtifact()).isNull();
     assertThat(version.getNumber()).isNull();
     verify(fileStorageRepository, never()).save(any(FileStorage.class));
+    // The abandonment announced the end; the late success announces nothing.
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
@@ -617,6 +648,7 @@ class VsumBuildServiceTest {
     assertThat(finished.getErrorMessage()).isEqualTo("original problem");
     verify(vsumVersionRepository).delete(leftOver);
     verify(fileStorageRepository).deleteAll(leftOver.allFiles());
+    verify(applicationEventPublisher).publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
   }
 
   @Test
@@ -645,6 +677,7 @@ class VsumBuildServiceTest {
 
     verify(vsumVersionRepository).delete(version);
     verify(fileStorageRepository).deleteAll(version.allFiles());
+    verify(applicationEventPublisher).publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
   }
 
   @Test
@@ -657,6 +690,7 @@ class VsumBuildServiceTest {
 
     verify(vsumVersionRepository).delete(version);
     verify(fileStorageRepository).deleteAll(version.allFiles());
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   // ---- fixtures -------------------------------------------------------------------------------
@@ -672,7 +706,8 @@ class VsumBuildServiceTest {
         Mappers.getMapper(VsumBuildMapper.class),
         properties,
         executor,
-        transactionManager);
+        transactionManager,
+        applicationEventPublisher);
   }
 
   /** What abandoning a publish does to its build, see {@code VsumVersionService}. */

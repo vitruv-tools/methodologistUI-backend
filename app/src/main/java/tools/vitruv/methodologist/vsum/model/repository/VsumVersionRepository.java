@@ -33,6 +33,16 @@ public interface VsumVersionRepository extends JpaRepository<VsumVersion, Long> 
   Optional<VsumVersion> findFirstByVsumAndNumberIsNull(Vsum vsum);
 
   /**
+   * Finds the pending version of a VSUM like {@link #findFirstByVsumAndNumberIsNull(Vsum)}, without
+   * loading the VSUM.
+   *
+   * @param vsumId the VSUM id
+   * @return the pending version, or empty if no publish is running
+   */
+  @Query("SELECT v FROM VsumVersion v WHERE v.vsum.id = :vsumId AND v.number IS NULL")
+  Optional<VsumVersion> findPendingByVsumId(@Param("vsumId") Long vsumId);
+
+  /**
    * Finds the newest stable version of a VSUM.
    *
    * @param vsum the VSUM
@@ -48,6 +58,16 @@ public interface VsumVersionRepository extends JpaRepository<VsumVersion, Long> 
    */
   @Query("SELECT MAX(v.number) FROM VsumVersion v WHERE v.vsum = :vsum")
   Optional<Integer> findMaxNumberByVsum(@Param("vsum") Vsum vsum);
+
+  /**
+   * Reads the highest version number of a VSUM like {@link #findMaxNumberByVsum(Vsum)}, without
+   * loading the VSUM.
+   *
+   * @param vsumId the VSUM id
+   * @return the highest number, or empty if nothing has been published yet
+   */
+  @Query("SELECT MAX(v.number) FROM VsumVersion v WHERE v.vsum.id = :vsumId")
+  Optional<Integer> findMaxNumberByVsumId(@Param("vsumId") Long vsumId);
 
   /**
    * Reads the ids of the builds that belong to versions of a VSUM; their artifacts are kept.

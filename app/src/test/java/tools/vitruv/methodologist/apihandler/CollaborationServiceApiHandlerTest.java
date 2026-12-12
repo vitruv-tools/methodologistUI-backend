@@ -366,6 +366,59 @@ class CollaborationServiceApiHandlerTest {
   }
 
   @Test
+  void notifyPublishStatusChanged_postsToThePublishStatusEndpoint_withTheServiceAccountToken()
+      throws InterruptedException {
+    givenTokens("service-token");
+    collaborationServer.enqueue(new MockResponse().setResponseCode(202));
+
+    handler.notifyPublishStatusChanged(7L);
+
+    RecordedRequest request = collaborationServer.takeRequest(1, TimeUnit.SECONDS);
+    assertThat(request).isNotNull();
+    assertThat(request.getMethod()).isEqualTo("POST");
+    assertThat(request.getPath()).isEqualTo("/internal/projects/7/publish-status");
+    assertThat(request.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer service-token");
+    assertThat(request.getBodySize()).isZero();
+  }
+
+  @Test
+  void notifyPublishStatusChanged_retries_whenTheCollaborationServerFails() {
+    givenTokens("service-token");
+    collaborationServer.enqueue(new MockResponse().setResponseCode(503));
+    collaborationServer.enqueue(new MockResponse().setResponseCode(202));
+
+    handler.notifyPublishStatusChanged(1L);
+
+    assertThat(collaborationServer.getRequestCount()).isEqualTo(2);
+  }
+
+  @Test
+  void notifyPublishStatusChanged_retriesWithANewToken_afterTheCachedOneWasRejected()
+      throws InterruptedException {
+    givenTokens("old-token", "new-token");
+    collaborationServer.enqueue(new MockResponse().setResponseCode(401));
+    collaborationServer.enqueue(new MockResponse().setResponseCode(202));
+
+    handler.notifyPublishStatusChanged(7L);
+
+    collaborationServer.takeRequest(1, TimeUnit.SECONDS);
+    RecordedRequest retried = collaborationServer.takeRequest(1, TimeUnit.SECONDS);
+    assertThat(retried.getPath()).isEqualTo("/internal/projects/7/publish-status");
+    assertThat(retried.getHeader("Authorization")).isEqualTo("Bearer new-token");
+  }
+
+  @Test
+  void notifyPublishStatusChanged_doesNotRetry_whenTheCollaborationServerDoesNotKnowTheEndpoint() {
+    givenTokens("service-token");
+    collaborationServer.enqueue(new MockResponse().setResponseCode(404));
+    collaborationServer.enqueue(new MockResponse().setResponseCode(202));
+
+    assertThatThrownBy(() -> handler.notifyPublishStatusChanged(1L))
+        .isInstanceOf(WebClientResponseException.NotFound.class);
+    assertThat(collaborationServer.getRequestCount()).isOne();
+  }
+
+  @Test
   void isTransient_onlyForFailuresThatMayPassWhenSentAgain() {
     assertThat(CollaborationServiceApiHandler.isTransient(responseError(500))).isTrue();
     assertThat(CollaborationServiceApiHandler.isTransient(responseError(502))).isTrue();

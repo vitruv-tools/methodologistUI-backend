@@ -2,6 +2,7 @@ package tools.vitruv.methodologist.vsum.service;
 
 import static tools.vitruv.methodologist.messages.Error.PUBLISH_IN_PROGRESS_ERROR;
 import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCESS;
+import static tools.vitruv.methodologist.messages.Error.VSUM_ID_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Error.VSUM_VERSION_NOT_FOUND_ERROR;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -10,7 +11,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -22,6 +25,7 @@ import tools.vitruv.methodologist.apihandler.SetupServiceApiHandler;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.PublishInProgressException;
 import tools.vitruv.methodologist.general.FileEnumType;
+import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.general.model.repository.FileStorageRepository;
 import tools.vitruv.methodologist.user.model.User;
@@ -33,6 +37,7 @@ import tools.vitruv.methodologist.vsum.controller.dto.response.RuleSetResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.ViewsResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumBuildResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.VsumPublishStatusResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumVersionContentResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumVersionResponse;
 import tools.vitruv.methodologist.vsum.mapper.VsumBuildMapper;
@@ -46,6 +51,7 @@ import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.VsumVersion;
 import tools.vitruv.methodologist.vsum.model.VsumVersionContent;
 import tools.vitruv.methodologist.vsum.model.repository.ConstraintRuleSetRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
 
@@ -67,6 +73,10 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
  * plus {@link #ABANDON_MARGIN}. A queued build always gets its turn; builds lost in a restart are
  * failed on startup. The decision, the abandonment and the new snapshot share one transaction, so a
  * new publish that fails leaves the earlier one untouched.
+ *
+ * <p>The start of a publish is announced with a {@link VsumPublishStatusChangedEvent}, its end by
+ * {@link VsumBuildService}. The collaboration server then fetches {@link
+ * #findPublishStatusForService(Long)} and shows it to everyone who has the project open.
  */
 @Service
 public class VsumVersionService {
@@ -81,6 +91,7 @@ public class VsumVersionService {
    */
   static final Duration ABANDON_MARGIN = Duration.ofMinutes(1);
 
+  private final VsumRepository vsumRepository;
   private final VsumUserRepository vsumUserRepository;
   private final VsumVersionRepository vsumVersionRepository;
   private final FileStorageRepository fileStorageRepository;
@@ -94,10 +105,12 @@ public class VsumVersionService {
   private final ObjectMapper objectMapper;
   private final Duration abandonRunningAfter;
   private final TransactionTemplate snapshotTransaction;
+  private final ApplicationEventPublisher applicationEventPublisher;
 
   /**
    * Creates the version service.
    *
+   * @param vsumRepository checks that a VSUM exists
    * @param vsumUserRepository resolves the caller's VSUM membership
    * @param vsumVersionRepository stores the versions
    * @param fileStorageRepository stores the copied input files
@@ -112,8 +125,10 @@ public class VsumVersionService {
    * @param setupServiceTimeoutSeconds the setup-service response timeout; a build running longer
    *     than that plus {@link #ABANDON_MARGIN} can no longer succeed
    * @param transactionManager used for the explicit transactions of a publish
+   * @param applicationEventPublisher announces the start of a publish
    */
   public VsumVersionService(
+      VsumRepository vsumRepository,
       VsumUserRepository vsumUserRepository,
       VsumVersionRepository vsumVersionRepository,
       FileStorageRepository fileStorageRepository,
@@ -130,7 +145,9 @@ public class VsumVersionService {
                   + SetupServiceApiHandler.DEFAULT_RESPONSE_TIMEOUT_IN_SECONDS
                   + "}")
           long setupServiceTimeoutSeconds,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      ApplicationEventPublisher applicationEventPublisher) {
+    this.vsumRepository = vsumRepository;
     this.vsumUserRepository = vsumUserRepository;
     this.vsumVersionRepository = vsumVersionRepository;
     this.fileStorageRepository = fileStorageRepository;
@@ -145,6 +162,7 @@ public class VsumVersionService {
     this.abandonRunningAfter = Duration.ofSeconds(setupServiceTimeoutSeconds).plus(ABANDON_MARGIN);
     this.snapshotTransaction = new TransactionTemplate(transactionManager);
     this.snapshotTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+    this.applicationEventPublisher = applicationEventPublisher;
   }
 
   /**
@@ -168,7 +186,9 @@ public class VsumVersionService {
                 // Collected first: a publish that fails here must not cancel a running one.
                 VsumBuildInputs inputs = inputCollector.collect(publisher.getVsum());
                 releasePendingPublish(publisher.getVsum());
-                return snapshot(publisher, inputs);
+                VsumBuildResponse snapshot = snapshot(publisher, inputs);
+                applicationEventPublisher.publishEvent(new VsumPublishStatusChangedEvent(vsumId));
+                return snapshot;
               });
     } catch (DataIntegrityViolationException e) {
       // The unique index over pending versions rejected the insert: a concurrent publish won.
@@ -195,6 +215,36 @@ public class VsumVersionService {
         .findFirstByVsumAndNumberIsNotNullOrderByNumberDesc(vsum)
         .map(vsumVersionMapper::toResponse)
         .orElseThrow(() -> new NotFoundException(VSUM_VERSION_NOT_FOUND_ERROR));
+  }
+
+  /**
+   * Tells the collaboration server's service account whether a publish of any VSUM is running and
+   * which version is the newest. A publish runs from its snapshot until its build has finished.
+   *
+   * @param vsumId the VSUM
+   * @return the publish status; {@code startedBy} is the first and last name of the user who
+   *     started the running publish
+   * @throws NotFoundException if the VSUM is missing or in the trash
+   */
+  @Transactional(readOnly = true)
+  public VsumPublishStatusResponse findPublishStatusForService(Long vsumId) {
+    // Checked without loading the VSUM, whose collections are fetched eagerly.
+    if (!vsumRepository.existsByIdAndRemovedAtIsNull(vsumId)) {
+      throw new NotFoundException(VSUM_ID_NOT_FOUND_ERROR);
+    }
+    Optional<VsumVersion> running =
+        vsumVersionRepository
+            .findPendingByVsumId(vsumId)
+            .filter(pending -> !pending.getBuild().getStatus().isTerminal());
+    return VsumPublishStatusResponse.builder()
+        .running(running.isPresent())
+        .startedBy(running.map(pending -> fullName(pending.getCreatedBy())).orElse(null))
+        .latestVersion(vsumVersionRepository.findMaxNumberByVsumId(vsumId).orElse(null))
+        .build();
+  }
+
+  private static String fullName(User user) {
+    return (user.getFirstName() + " " + user.getLastName()).trim();
   }
 
   /**

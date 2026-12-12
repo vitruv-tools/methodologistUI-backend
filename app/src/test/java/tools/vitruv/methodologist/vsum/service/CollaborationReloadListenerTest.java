@@ -30,6 +30,7 @@ import tools.vitruv.methodologist.apihandler.CollaborationServiceApiHandler;
 import tools.vitruv.methodologist.general.event.UserRemovedEvent;
 import tools.vitruv.methodologist.general.event.VsumAccessChangedEvent;
 import tools.vitruv.methodologist.general.event.VsumChangedByUserEvent;
+import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.event.VsumRemovedEvent;
 
 @ExtendWith(MockitoExtension.class)
@@ -282,6 +283,77 @@ class CollaborationReloadListenerTest {
     inOrder.verify(collaborationServiceApiHandler).requestAccessCheck(VSUM_ID);
     inOrder.verify(collaborationServiceApiHandler).requestUserAccessCheck(USER_ID);
     inOrder.verify(collaborationServiceApiHandler).requestClose(VSUM_ID);
+  }
+
+  @Test
+  void onVsumPublishStatusChanged_schedulesTheNotification_insteadOfSendingItOnTheCallersThread() {
+    when(collaborationServiceApiHandler.isEnabled()).thenReturn(true);
+
+    listener.onVsumPublishStatusChanged(new VsumPublishStatusChangedEvent(VSUM_ID));
+
+    assertThat(scheduled).hasSize(1);
+    verify(collaborationServiceApiHandler, never()).notifyPublishStatusChanged(anyLong());
+
+    runScheduled();
+
+    verify(collaborationServiceApiHandler, times(1)).notifyPublishStatusChanged(VSUM_ID);
+    verify(collaborationServiceApiHandler, never()).requestReload(anyLong());
+  }
+
+  @Test
+  void onVsumPublishStatusChanged_schedulesNothing_whenTheIntegrationIsDisabled() {
+    when(collaborationServiceApiHandler.isEnabled()).thenReturn(false);
+
+    listener.onVsumPublishStatusChanged(new VsumPublishStatusChangedEvent(VSUM_ID));
+
+    assertThat(scheduled).isEmpty();
+  }
+
+  @Test
+  void onVsumPublishStatusChanged_dropsAndLogsTheNotification_whenTheExecutorRejectsIt() {
+    when(collaborationServiceApiHandler.isEnabled()).thenReturn(true);
+    Executor rejecting =
+        task -> {
+          throw new TaskRejectedException("queue full or shut down");
+        };
+    CollaborationReloadListener rejectingListener =
+        new CollaborationReloadListener(collaborationServiceApiHandler, rejecting);
+
+    List<ILoggingEvent> events =
+        logsOf(
+            () ->
+                rejectingListener.onVsumPublishStatusChanged(
+                    new VsumPublishStatusChangedEvent(VSUM_ID)));
+
+    assertThat(events)
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .containsExactly(
+            "Publish status of VSUM 7 not sent to the collaboration server: not scheduled");
+    verify(collaborationServiceApiHandler, never()).notifyPublishStatusChanged(anyLong());
+  }
+
+  @Test
+  void notifyPublishStatusChanged_swallowsFailuresOfTheCollaborationServer() {
+    doThrow(WebClientResponseException.create(404, "Not Found", null, null, null))
+        .when(collaborationServiceApiHandler)
+        .notifyPublishStatusChanged(VSUM_ID);
+
+    assertThatCode(() -> listener.notifyPublishStatusChanged(VSUM_ID)).doesNotThrowAnyException();
+  }
+
+  @Test
+  void publishStatusNotifications_areSentInTheOrderOfTheEvents() {
+    when(collaborationServiceApiHandler.isEnabled()).thenReturn(true);
+
+    listener.onVsumPublishStatusChanged(new VsumPublishStatusChangedEvent(VSUM_ID));
+    listener.onVsumChangedByUser(new VsumChangedByUserEvent(VSUM_ID));
+    listener.onVsumPublishStatusChanged(new VsumPublishStatusChangedEvent(VSUM_ID));
+    runScheduled();
+
+    InOrder inOrder = Mockito.inOrder(collaborationServiceApiHandler);
+    inOrder.verify(collaborationServiceApiHandler).notifyPublishStatusChanged(VSUM_ID);
+    inOrder.verify(collaborationServiceApiHandler).requestReload(VSUM_ID);
+    inOrder.verify(collaborationServiceApiHandler).notifyPublishStatusChanged(VSUM_ID);
   }
 
   /** Runs the code and returns what {@link CollaborationReloadListener} logged. */
