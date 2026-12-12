@@ -39,6 +39,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.multipart.MultipartFile;
+import org.xml.sax.SAXException;
 
 /**
  * Checks the status codes and error bodies the {@link GlobalExceptionHandlerController} produces
@@ -73,7 +74,8 @@ class GlobalExceptionHandlerControllerTest {
               () ->
                   HttpClientErrorException.create(
                       HttpStatus.BAD_REQUEST, "Bad Request", HttpHeaders.EMPTY, null, null)),
-          Map.entry("jaxrs-bad-request", () -> new BadRequestException("bad input")));
+          Map.entry("jaxrs-bad-request", () -> new BadRequestException("bad input")),
+          Map.entry("invalid-ecore", () -> new InvalidEcoreException(new SAXException("broken"))));
 
   private MockMvc mockMvc;
 
@@ -260,7 +262,7 @@ class GlobalExceptionHandlerControllerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"http-client-bad-request", "jaxrs-bad-request"})
+  @ValueSource(strings = {"http-client-bad-request", "jaxrs-bad-request", "invalid-ecore"})
   void badRequestExceptions_areBadRequest_andLoggedAtDebug(String name) throws Exception {
     List<ILoggingEvent> events =
         logsOf(

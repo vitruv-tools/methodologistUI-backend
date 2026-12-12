@@ -11,6 +11,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tools.vitruv.methodologist.messages.Error.ECORE_FILE_ID_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Error.META_MODEL_ID_NOT_FOUND_ERROR;
@@ -866,6 +867,63 @@ class MetaModelServiceTest {
 
     assertThatThrownBy(() -> metaModelService.updateProjectEcore(projectMetaModel, newEcore))
         .isInstanceOf(SetupServiceException.class);
+    verify(metaModelRepository, never()).save(any());
+  }
+
+  @Test
+  void updateProjectEcoreWithoutGenModel_overwritesTheProjectsFileInPlace() {
+    FileStorage ecore = fs(10L, FileEnumType.ECORE, "old".getBytes());
+    FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
+    MetaModel projectMetaModel = projectCopy(ecore, genModel);
+
+    boolean changed =
+        metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, "new".getBytes());
+
+    assertThat(changed).isTrue();
+    verify(fileStorageService).overwriteStoredContent(ecore, "new".getBytes());
+    verify(fileStorageService, times(1)).overwriteStoredContent(any(), any());
+    verify(fileStorageService, never()).clone(any());
+    assertThat(projectMetaModel.getEcoreFile()).isSameAs(ecore);
+    assertThat(projectMetaModel.getGenModelFile()).isSameAs(genModel);
+    verifyNoInteractions(setupServiceApiHandler);
+    verify(metaModelRepository).save(projectMetaModel);
+  }
+
+  @Test
+  void updateProjectEcoreWithoutGenModel_clonesTheEcoreFirst_whenSharedWithLibrary() {
+    MetaModel library = projectCopy(null, null).getSource();
+    FileStorage libraryEcore = library.getEcoreFile();
+    FileStorage libraryGenModel = library.getGenModelFile();
+    MetaModel projectMetaModel = metaModel(101L, libraryEcore, libraryGenModel);
+    projectMetaModel.setSource(library);
+    FileStorage ecoreCopy = fs(10L, FileEnumType.ECORE, "old".getBytes());
+    when(fileStorageService.clone(libraryEcore)).thenReturn(ecoreCopy);
+
+    metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, "new".getBytes());
+
+    verify(fileStorageService).overwriteStoredContent(ecoreCopy, "new".getBytes());
+    verify(fileStorageService, times(1)).overwriteStoredContent(any(), any());
+    verify(fileStorageService, times(1)).clone(any());
+    assertThat(projectMetaModel.getEcoreFile()).isSameAs(ecoreCopy);
+    assertThat(projectMetaModel.getGenModelFile()).isSameAs(libraryGenModel);
+    assertThat(library.getEcoreFile()).isSameAs(libraryEcore);
+    verifyNoInteractions(setupServiceApiHandler);
+  }
+
+  @Test
+  void updateProjectEcoreWithoutGenModel_doesNothing_whenContentUnchanged() {
+    MetaModel projectMetaModel =
+        projectCopy(
+            fs(10L, FileEnumType.ECORE, "same".getBytes()),
+            fs(20L, FileEnumType.GEN_MODEL, "gen".getBytes()));
+
+    boolean changed =
+        metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, "same".getBytes());
+
+    assertThat(changed).isFalse();
+    verify(fileStorageService, never()).overwriteStoredContent(any(), any());
+    verify(fileStorageService, never()).clone(any());
+    verifyNoInteractions(setupServiceApiHandler);
     verify(metaModelRepository, never()).save(any());
   }
 

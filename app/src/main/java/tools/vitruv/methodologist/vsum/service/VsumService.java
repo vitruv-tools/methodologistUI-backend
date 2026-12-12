@@ -57,6 +57,7 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumViewRepository;
+import tools.vitruv.methodologist.vsum.utilitymethod.EcoreWellFormedness;
 
 /**
  * Service class for managing VSUM (Virtual Single Underlying Model) operations. Handles the
@@ -277,6 +278,34 @@ public class VsumService {
     requestValidationAfterCommit(vsumId);
     if (changed) {
       applicationEventPublisher.publishEvent(new VsumChangedByUserEvent(vsumId));
+    }
+  }
+
+  /**
+   * Replaces the Ecore content of a meta model within any VSUM, without a membership check. Used by
+   * the collaboration server's service account, which saves every few seconds.
+   *
+   * <p>Only the VSUM's own copy of the meta model is changed, and its Ecore file keeps its ID. The
+   * GenModel is not regenerated, so it may be older than the Ecore. No {@link
+   * VsumChangedByUserEvent} is published, since the collaboration server made the change itself and
+   * needs no reload. If the content changed, the VSUM is validated after the commit.
+   *
+   * @param vsumId the VSUM containing the meta model
+   * @param sourceMetaModelId the ID of the source meta model in the model library
+   * @param ecore the complete new Ecore content
+   * @throws NotFoundException if the VSUM is not found or removed, or the meta model is not part of
+   *     it
+   * @throws tools.vitruv.methodologist.exception.InvalidEcoreException if the content is not
+   *     well-formed XML
+   */
+  @Transactional
+  public void updateMetaModelEcoreForService(Long vsumId, Long sourceMetaModelId, String ecore) {
+    MetaModel projectMetaModel =
+        findVsumMetaModel(findActiveVsum(vsumId), sourceMetaModelId).getMetaModel();
+    byte[] content = ecore.getBytes(StandardCharsets.UTF_8);
+    EcoreWellFormedness.requireWellFormed(content);
+    if (metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, content)) {
+      requestValidationAfterCommit(vsumId);
     }
   }
 

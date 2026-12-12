@@ -2,6 +2,7 @@ package tools.vitruv.methodologist.vsum.controller;
 
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static tools.vitruv.methodologist.messages.Error.VSUM_ID_NOT_FOUND_ERROR;
+import static tools.vitruv.methodologist.messages.Message.VSUM_UPDATED_SUCCESSFULLY;
 
 import java.util.List;
 import java.util.Map;
@@ -36,10 +38,12 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.xml.sax.SAXException;
 import tools.vitruv.methodologist.config.GrantedAuthoritiesConverter;
 import tools.vitruv.methodologist.config.KeycloakAuthentication;
 import tools.vitruv.methodologist.config.SecurityConfiguration;
 import tools.vitruv.methodologist.exception.GlobalExceptionHandlerController;
+import tools.vitruv.methodologist.exception.InvalidEcoreException;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.user.service.UserService;
 import tools.vitruv.methodologist.vsum.VsumRole;
@@ -59,6 +63,7 @@ class InternalVsumControllerTest {
   private static final String INTERNAL_DETAILS_URL = "/api/internal/v1/vsums/7/details";
   private static final String INTERNAL_SYNC_URL = "/api/internal/v1/vsums/7/sync-changes";
   private static final String INTERNAL_MEMBERS_URL = "/api/internal/v1/vsums/7/members";
+  private static final String INTERNAL_ECORE_URL = "/api/internal/v1/vsums/7/meta-models/3/ecore";
   private static final String USER_VSUM_URL = "/api/v1/vsums/7";
   private static final String USER_DETAILS_URL = "/api/v1/vsums/7/details";
   private static final String USER_SYNC_URL = "/api/v1/vsums/7/sync-changes";
@@ -154,6 +159,51 @@ class InternalVsumControllerTest {
   }
 
   @Test
+  void ecore_savesAnyProjectsMetaModel_forTheServiceAccount() throws Exception {
+    mockMvc
+        .perform(ecoreRequest("<a/>").with(serviceAccount()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.message").value(VSUM_UPDATED_SUCCESSFULLY));
+
+    verify(vsumService).updateMetaModelEcoreForService(7L, 3L, "<a/>");
+  }
+
+  @Test
+  void ecore_isForbidden_forUserTokens() throws Exception {
+    mockMvc.perform(ecoreRequest("<a/>").with(user())).andExpect(status().isForbidden());
+
+    verifyNoInteractions(vsumService);
+  }
+
+  @Test
+  void ecore_answersNotFound_whenTheProjectOrMetaModelIsMissing() throws Exception {
+    doThrow(new NotFoundException(VSUM_ID_NOT_FOUND_ERROR))
+        .when(vsumService)
+        .updateMetaModelEcoreForService(7L, 3L, "<a/>");
+
+    mockMvc.perform(ecoreRequest("<a/>").with(serviceAccount())).andExpect(status().isNotFound());
+  }
+
+  @Test
+  void ecore_answersBadRequest_whenTheEcoreIsBlank() throws Exception {
+    mockMvc.perform(ecoreRequest(" ").with(serviceAccount())).andExpect(status().isBadRequest());
+
+    verifyNoInteractions(vsumService);
+  }
+
+  @Test
+  void ecore_answersBadRequest_whenTheEcoreIsNotWellFormed() throws Exception {
+    doThrow(new InvalidEcoreException(new SAXException("broken")))
+        .when(vsumService)
+        .updateMetaModelEcoreForService(7L, 3L, "<a>");
+
+    mockMvc
+        .perform(ecoreRequest("<a>").with(serviceAccount()))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message").value(InvalidEcoreException.MESSAGE));
+  }
+
+  @Test
   void internalEndpoints_areForbidden_forUserTokens() throws Exception {
     mockMvc.perform(get(INTERNAL_DETAILS_URL).with(user())).andExpect(status().isForbidden());
     mockMvc.perform(syncRequest(INTERNAL_SYNC_URL).with(user())).andExpect(status().isForbidden());
@@ -208,6 +258,12 @@ class InternalVsumControllerTest {
 
   private static MockHttpServletRequestBuilder syncRequest(String url) {
     return put(url).contentType(MediaType.APPLICATION_JSON).content("{\"metaModelIds\":[1]}");
+  }
+
+  private static MockHttpServletRequestBuilder ecoreRequest(String ecore) {
+    return put(INTERNAL_ECORE_URL)
+        .contentType(MediaType.APPLICATION_JSON)
+        .content("{\"ecore\":\"" + ecore + "\"}");
   }
 
   private static RequestPostProcessor serviceAccount() {

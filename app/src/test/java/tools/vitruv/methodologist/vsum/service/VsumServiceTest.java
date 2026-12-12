@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -38,6 +39,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.AbstractPlatformTransactionManager;
 import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.vitruv.methodologist.exception.InvalidEcoreException;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.SetupServiceException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
@@ -1129,6 +1131,112 @@ class VsumServiceTest {
         });
 
     verify(vsumValidationService).requestValidation(1L);
+  }
+
+  @Test
+  void updateMetaModelEcoreForService_savesWithoutMembershipCheckGenModelOrEvent() {
+    MetaModel projectMetaModel = givenServiceMetaModel();
+    byte[] content = "<edited/>".getBytes(StandardCharsets.UTF_8);
+    when(metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, content))
+        .thenReturn(true);
+
+    service.updateMetaModelEcoreForService(1L, 10L, "<edited/>");
+
+    verify(metaModelService).updateProjectEcoreWithoutGenModel(projectMetaModel, content);
+    verifyNoMoreInteractions(metaModelService);
+    verifyNoInteractions(vsumUserRepository);
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void updateMetaModelEcoreForService_requestsValidationOnlyAfterTheCommit() {
+    MetaModel projectMetaModel = givenServiceMetaModel();
+    when(metaModelService.updateProjectEcoreWithoutGenModel(
+            projectMetaModel, "<edited/>".getBytes(StandardCharsets.UTF_8)))
+        .thenReturn(true);
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
+
+    transaction.executeWithoutResult(
+        status -> {
+          service.updateMetaModelEcoreForService(1L, 10L, "<edited/>");
+          verifyNoInteractions(vsumValidationService);
+        });
+
+    verify(vsumValidationService).requestValidation(1L);
+  }
+
+  @Test
+  void updateMetaModelEcoreForService_doesNotRequestValidation_whenTheContentIsUnchanged() {
+    MetaModel projectMetaModel = givenServiceMetaModel();
+    when(metaModelService.updateProjectEcoreWithoutGenModel(
+            projectMetaModel, "<same/>".getBytes(StandardCharsets.UTF_8)))
+        .thenReturn(false);
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
+
+    transaction.executeWithoutResult(
+        status -> service.updateMetaModelEcoreForService(1L, 10L, "<same/>"));
+
+    verifyNoInteractions(vsumValidationService);
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void updateMetaModelEcoreForService_throwsNotFound_whenTheVsumIsMissingOrRemoved() {
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.updateMetaModelEcoreForService(1L, 10L, "<edited/>"))
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
+    verifyNoInteractions(metaModelService);
+    verifyNoInteractions(vsumUserRepository);
+  }
+
+  @Test
+  void updateMetaModelEcoreForService_throwsNotFound_whenTheMetaModelIsNotInTheVsum() {
+    Vsum vsum = new Vsum();
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(vsum));
+    when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
+        .thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.updateMetaModelEcoreForService(1L, 10L, "<edited/>"))
+        .isInstanceOf(NotFoundException.class);
+    verifyNoInteractions(metaModelService);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "not xml", "<unclosed>", "<a></b>", "<a/><b/>"})
+  void updateMetaModelEcoreForService_savesNothing_whenTheEcoreIsNotWellFormed(String ecore) {
+    givenServiceMetaModel();
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
+
+    assertThatThrownBy(
+            () ->
+                transaction.executeWithoutResult(
+                    status -> service.updateMetaModelEcoreForService(1L, 10L, ecore)))
+        .isInstanceOf(InvalidEcoreException.class)
+        .hasMessage(InvalidEcoreException.MESSAGE);
+    verifyNoInteractions(metaModelService);
+    verifyNoInteractions(vsumValidationService);
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void updateMetaModelEcoreForService_rejectsDoctypeDeclarations() {
+    givenServiceMetaModel();
+    String ecore = "<!DOCTYPE a [<!ENTITY x SYSTEM \"file:///etc/passwd\">]><a>&x;</a>";
+
+    assertThatThrownBy(() -> service.updateMetaModelEcoreForService(1L, 10L, ecore))
+        .isInstanceOf(InvalidEcoreException.class);
+    verifyNoInteractions(metaModelService);
+  }
+
+  private MetaModel givenServiceMetaModel() {
+    Vsum vsum = new Vsum();
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(vsum));
+    MetaModel projectMetaModel = clonedMetaModel(101L, 10L);
+    when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
+        .thenReturn(Optional.of(vsumMetaModel(vsum, projectMetaModel)));
+    return projectMetaModel;
   }
 
   private MetaModel givenEditableMetaModel() {
