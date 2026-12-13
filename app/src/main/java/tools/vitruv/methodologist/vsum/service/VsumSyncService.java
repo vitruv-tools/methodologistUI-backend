@@ -150,73 +150,46 @@ public class VsumSyncService {
       VsumSyncChangesPutRequest vsumSyncChangesPutRequest,
       Runnable beforeChange,
       ReactionFileAccess reactionFileAccess) {
+    VsumSyncPlan plan = buildSyncPlan(vsum, vsumSyncChangesPutRequest);
+    applySyncPlan(vsum, user, plan, beforeChange, reactionFileAccess);
+    vsumRepository.save(vsum);
+    return vsum;
+  }
 
-    Optional<JsonNode> layoutToStore = validatedLayout(vsumSyncChangesPutRequest);
-
-    final List<MetaModelRelationRequest> desiredMetaModelRelation =
-        normalizeMetaModelRelationRequests(
-            vsumSyncChangesPutRequest.getMetaModelRelationRequests());
-
-    List<Long> metaModelIds = vsumSyncChangesPutRequest.getMetaModelIds();
-    List<VsumMetaModel> existingVsumMetaModel = vsumMetaModelRepository.findAllByVsum(vsum);
-    final Map<Long, String> desiredMetaModelNames =
-        normalizeMetaModelNames(vsumSyncChangesPutRequest.getMetaModelNames());
-
-    Set<Long> existingVsumMetaModelIds =
-        existingVsumMetaModel.stream()
-            .map(vsumMetaModel -> vsumMetaModel.getMetaModel().getSource().getId())
-            .collect(Collectors.toSet());
-
-    // without meta model IDs, the VSUM keeps its meta models; an empty list removes them all
-    Set<Long> desiredMetaModelIds =
-        metaModelIds == null
-            ? existingVsumMetaModelIds
-            : metaModelIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
-
-    Set<Long> permanentlyDeletedIds =
-        normalizeIds(vsumSyncChangesPutRequest.getPermanentlyDeletedMetaModelIds());
-    permanentlyDeletedIds.removeAll(desiredMetaModelIds);
-    final List<VsumMetaModel> permanentlyDeletedVsumMetaModels =
-        permanentlyDeletedVsumMetaModels(vsum, existingVsumMetaModel, permanentlyDeletedIds);
-
-    Set<Long> toRemoveVsumMetaModelIds = new HashSet<>(existingVsumMetaModelIds);
-    toRemoveVsumMetaModelIds.removeAll(desiredMetaModelIds);
-    toRemoveVsumMetaModelIds.removeAll(permanentlyDeletedIds);
-
-    Set<Long> toAddVsumMetaModelIds = new HashSet<>(desiredMetaModelIds);
-    toAddVsumMetaModelIds.removeAll(existingVsumMetaModelIds);
-
+  /**
+   * Plans how the VSUM becomes the desired state of the request: its layout, meta models, relations
+   * and views. Changes nothing.
+   *
+   * @throws InvalidLayoutException if the request's layout is invalid
+   */
+  private VsumSyncPlan buildSyncPlan(Vsum vsum, VsumSyncChangesPutRequest request) {
+    JsonNode layoutToStore = validatedLayout(request).orElse(null);
+    List<MetaModelRelationRequest> desiredRelations =
+        normalizeMetaModelRelationRequests(request.getMetaModelRelationRequests());
+    MetaModelSyncPlan metaModelSyncPlan = planMetaModels(vsum, request);
     RelationSyncPlan relationSyncPlan =
         planRelations(
             vsum,
-            desiredMetaModelRelation,
-            normalizeMetaModelRelationRequests(
-                vsumSyncChangesPutRequest.getRemovedMetaModelRelationRequests()),
-            permanentlyDeletedIds);
-
-    List<VsumMetaModel> renamedVsumMetaModels =
-        existingVsumMetaModel.stream()
-            .filter(
-                vsumMetaModel -> {
-                  Long sourceId = vsumMetaModel.getMetaModel().getSource().getId();
-                  String name = desiredMetaModelNames.get(sourceId);
-                  return desiredMetaModelIds.contains(sourceId)
-                      && name != null
-                      && !name.equals(projectMetaModelName(vsumMetaModel));
-                })
-            .toList();
-
+            desiredRelations,
+            normalizeMetaModelRelationRequests(request.getRemovedMetaModelRelationRequests()),
+            metaModelSyncPlan.permanentlyDeletedIds());
     ViewSyncPlan viewSyncPlan =
-        buildViewSyncPlan(vsum, vsumSyncChangesPutRequest.getViewRequests(), desiredMetaModelIds);
+        buildViewSyncPlan(vsum, request.getViewRequests(), metaModelSyncPlan.desiredIds());
+    return new VsumSyncPlan(
+        layoutToStore, desiredRelations, metaModelSyncPlan, relationSyncPlan, viewSyncPlan);
+  }
 
-    boolean hasAnyChanges =
-        relationSyncPlan.hasChanges()
-            || !toRemoveVsumMetaModelIds.isEmpty()
-            || !permanentlyDeletedVsumMetaModels.isEmpty()
-            || !toAddVsumMetaModelIds.isEmpty()
-            || !renamedVsumMetaModels.isEmpty()
-            || viewSyncPlan.hasChanges();
-
+  /**
+   * Applies a plan of {@link #buildSyncPlan}. Runs {@code beforeChange} before the first
+   * modification if the plan changes anything but the layout. Relations and views that reference
+   * meta models are removed before, and added after, the meta models they reference.
+   */
+  private void applySyncPlan(
+      Vsum vsum,
+      User user,
+      VsumSyncPlan plan,
+      Runnable beforeChange,
+      ReactionFileAccess reactionFileAccess) {
     MemoizedSupplier<Boolean> vsumHistorySaveSupplier =
         new MemoizedSupplier<>(
             () -> {
@@ -224,47 +197,117 @@ public class VsumSyncService {
               return true;
             });
 
-    if (hasAnyChanges) {
+    if (plan.hasChanges()) {
       vsumHistorySaveSupplier.get();
     }
 
-    removeMetaModelRelations(vsum, relationSyncPlan);
+    removeMetaModelRelations(vsum, plan.relations());
+    removeViews(vsum, plan.views());
+    removeVsumMetaModels(vsum, plan.metaModels());
+    addVsumMetaModels(vsum, plan.metaModels());
+    renameVsumMetaModels(plan.metaModels());
+    addViews(vsum, plan.views());
+    applyRelationChanges(vsum, user, plan, vsumHistorySaveSupplier, reactionFileAccess);
 
-    removeViews(vsum, viewSyncPlan);
-
-    removeVsumMetaModels(vsum, existingVsumMetaModel, toRemoveVsumMetaModelIds);
-
-    if (!permanentlyDeletedVsumMetaModels.isEmpty()) {
-      vsumMetaModelService.delete(vsum, permanentlyDeletedVsumMetaModels);
+    if (plan.layout() != null) {
+      vsum.setLayout(plan.layout());
     }
+  }
 
-    addVsumMetaModels(vsum, toAddVsumMetaModelIds, desiredMetaModelNames);
-
-    renameVsumMetaModels(renamedVsumMetaModels, desiredMetaModelNames);
-
-    addViews(vsum, viewSyncPlan);
-
+  /**
+   * Restores, creates and updates the relations of the plan, then updates their fine-granular
+   * relations.
+   */
+  private void applyRelationChanges(
+      Vsum vsum,
+      User user,
+      VsumSyncPlan plan,
+      MemoizedSupplier<Boolean> vsumHistorySaveSupplier,
+      ReactionFileAccess reactionFileAccess) {
+    RelationSyncPlan relationSyncPlan = plan.relations();
     metaModelRelationService.restore(vsum, relationSyncPlan.toRestore());
 
-    Map<MetaModelRelationRequest, MetaModelRelation> toUpdateMetaModelRelation =
-        relationSyncPlan.toUpdate();
-    Set<String> toAddMetaModelRelation = relationSyncPlan.toAddPairs();
-
     Map<MetaModelRelationRequest, MetaModelRelation> requestToRelation =
-        new HashMap<>(toUpdateMetaModelRelation);
+        new HashMap<>(relationSyncPlan.toUpdate());
     requestToRelation.putAll(
         addMetaModelRelations(
-            vsum, user, desiredMetaModelRelation, toAddMetaModelRelation, reactionFileAccess));
+            vsum,
+            user,
+            plan.desiredRelations(),
+            relationSyncPlan.toAddPairs(),
+            reactionFileAccess));
     requestToRelation.putAll(
-        updateMetaModelRelations(vsum, user, toUpdateMetaModelRelation, reactionFileAccess));
+        updateMetaModelRelations(vsum, user, relationSyncPlan.toUpdate(), reactionFileAccess));
 
     fineGranularMetaModelRelationService.update(
         user.getEmail(), requestToRelation, vsumHistorySaveSupplier, reactionFileAccess);
+  }
 
-    layoutToStore.ifPresent(vsum::setLayout);
+  /**
+   * Plans the changes of the VSUM's meta models.
+   *
+   * <ul>
+   *   <li>Without meta model IDs, the VSUM keeps its meta models; an empty list removes them all.
+   *   <li>Meta models the request leaves out are removed, unless they are deleted for good.
+   *   <li>Kept meta models whose desired name differs from their current one are renamed.
+   * </ul>
+   */
+  private MetaModelSyncPlan planMetaModels(Vsum vsum, VsumSyncChangesPutRequest request) {
+    List<Long> metaModelIds = request.getMetaModelIds();
+    List<VsumMetaModel> existingVsumMetaModels = vsumMetaModelRepository.findAllByVsum(vsum);
+    Map<Long, String> desiredNames = normalizeMetaModelNames(request.getMetaModelNames());
 
-    vsumRepository.save(vsum);
-    return vsum;
+    Set<Long> existingIds =
+        existingVsumMetaModels.stream().map(VsumSyncService::sourceId).collect(Collectors.toSet());
+
+    Set<Long> desiredIds =
+        metaModelIds == null
+            ? existingIds
+            : metaModelIds.stream().filter(Objects::nonNull).collect(Collectors.toSet());
+
+    Set<Long> permanentlyDeletedIds = normalizeIds(request.getPermanentlyDeletedMetaModelIds());
+    permanentlyDeletedIds.removeAll(desiredIds);
+    List<VsumMetaModel> toDeletePermanently =
+        permanentlyDeletedVsumMetaModels(vsum, existingVsumMetaModels, permanentlyDeletedIds);
+
+    List<VsumMetaModel> toRemove =
+        existingVsumMetaModels.stream()
+            .filter(
+                vsumMetaModel -> {
+                  Long sourceId = sourceId(vsumMetaModel);
+                  return !desiredIds.contains(sourceId)
+                      && !permanentlyDeletedIds.contains(sourceId);
+                })
+            .toList();
+
+    Set<Long> toAddIds = new HashSet<>(desiredIds);
+    toAddIds.removeAll(existingIds);
+
+    List<VsumMetaModel> toRename =
+        existingVsumMetaModels.stream()
+            .filter(
+                vsumMetaModel -> {
+                  Long sourceId = sourceId(vsumMetaModel);
+                  String name = desiredNames.get(sourceId);
+                  return desiredIds.contains(sourceId)
+                      && name != null
+                      && !name.equals(projectMetaModelName(vsumMetaModel));
+                })
+            .toList();
+
+    return new MetaModelSyncPlan(
+        desiredIds,
+        desiredNames,
+        permanentlyDeletedIds,
+        toRemove,
+        toDeletePermanently,
+        toAddIds,
+        toRename);
+  }
+
+  /** Returns the library ID of the meta model a VSUM's meta model is a copy of. */
+  private static Long sourceId(VsumMetaModel vsumMetaModel) {
+    return vsumMetaModel.getMetaModel().getSource().getId();
   }
 
   /** Returns the existing relations whose desired request differs from what is stored. */
@@ -429,26 +472,23 @@ public class VsumSyncService {
   }
 
   /**
-   * Removes the meta models the request leaves out. They are only marked as removed, so adding them
-   * back restores the VSUM's copies with their changes (see {@link #addVsumMetaModels}).
+   * Removes the meta models the request leaves out and deletes those to delete for good. Removed
+   * ones are only marked as removed, so adding them back restores the VSUM's copies with their
+   * changes (see {@link #addVsumMetaModels}).
    */
-  private void removeVsumMetaModels(
-      Vsum vsum, List<VsumMetaModel> existingVsumMetaModel, Set<Long> toRemoveIds) {
-    if (toRemoveIds.isEmpty()) {
-      return;
+  private void removeVsumMetaModels(Vsum vsum, MetaModelSyncPlan plan) {
+    if (!plan.toRemove().isEmpty()) {
+      vsumMetaModelService.remove(vsum, plan.toRemove());
     }
-    List<VsumMetaModel> toRemoveVsumMetaModel =
-        existingVsumMetaModel.stream()
-            .filter(
-                vsumMetaModel ->
-                    toRemoveIds.contains(vsumMetaModel.getMetaModel().getSource().getId()))
-            .toList();
-    vsumMetaModelService.remove(vsum, toRemoveVsumMetaModel);
+    if (!plan.toDeletePermanently().isEmpty()) {
+      vsumMetaModelService.delete(vsum, plan.toDeletePermanently());
+    }
   }
 
   /** Adds meta models: restores removed ones with their copies, and clones the others. */
-  private void addVsumMetaModels(
-      Vsum vsum, Set<Long> toAddIds, Map<Long, String> desiredMetaModelNames) {
+  private void addVsumMetaModels(Vsum vsum, MetaModelSyncPlan plan) {
+    Set<Long> toAddIds = plan.toAddIds();
+    Map<Long, String> desiredMetaModelNames = plan.desiredNames();
     if (toAddIds.isEmpty()) {
       return;
     }
@@ -464,16 +504,64 @@ public class VsumSyncService {
     }
   }
 
-  private void renameVsumMetaModels(
-      List<VsumMetaModel> renamedVsumMetaModels, Map<Long, String> desiredMetaModelNames) {
+  private void renameVsumMetaModels(MetaModelSyncPlan plan) {
+    List<VsumMetaModel> renamedVsumMetaModels = plan.toRename();
     if (renamedVsumMetaModels.isEmpty()) {
       return;
     }
     renamedVsumMetaModels.forEach(
-        vsumMetaModel ->
-            vsumMetaModel.setName(
-                desiredMetaModelNames.get(vsumMetaModel.getMetaModel().getSource().getId())));
+        vsumMetaModel -> vsumMetaModel.setName(plan.desiredNames().get(sourceId(vsumMetaModel))));
     vsumMetaModelRepository.saveAll(renamedVsumMetaModels);
+  }
+
+  /**
+   * The planned changes of a VSUM's meta models; see {@link #planMetaModels}.
+   *
+   * @param desiredIds library IDs of the meta models the VSUM has afterwards
+   * @param desiredNames desired names by library ID
+   * @param permanentlyDeletedIds library IDs of the meta models to delete for good
+   * @param toRemove meta models to mark as removed
+   * @param toDeletePermanently meta models, removed ones included, to delete for good
+   * @param toAddIds library IDs of the meta models to restore or add
+   * @param toRename kept meta models to rename
+   */
+  private record MetaModelSyncPlan(
+      Set<Long> desiredIds,
+      Map<Long, String> desiredNames,
+      Set<Long> permanentlyDeletedIds,
+      List<VsumMetaModel> toRemove,
+      List<VsumMetaModel> toDeletePermanently,
+      Set<Long> toAddIds,
+      List<VsumMetaModel> toRename) {
+
+    boolean hasChanges() {
+      return !toRemove.isEmpty()
+          || !toDeletePermanently.isEmpty()
+          || !toAddIds.isEmpty()
+          || !toRename.isEmpty();
+    }
+  }
+
+  /**
+   * The planned synchronization of a VSUM; see {@link #buildSyncPlan}.
+   *
+   * @param layout the layout to store, or {@code null} to keep the stored one
+   * @param desiredRelations the normalized requests of the relations the VSUM has afterwards
+   * @param metaModels the planned changes of the meta models
+   * @param relations the planned changes of the relations
+   * @param views the planned changes of the views
+   */
+  private record VsumSyncPlan(
+      JsonNode layout,
+      List<MetaModelRelationRequest> desiredRelations,
+      MetaModelSyncPlan metaModels,
+      RelationSyncPlan relations,
+      ViewSyncPlan views) {
+
+    /** Whether the plan changes anything but the layout. */
+    boolean hasChanges() {
+      return metaModels.hasChanges() || relations.hasChanges() || views.hasChanges();
+    }
   }
 
   /** Creates the new relations; returns them by request, or an empty map if none were created. */

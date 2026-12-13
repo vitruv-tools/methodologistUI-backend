@@ -21,7 +21,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.vitruv.methodologist.apihandler.CollaborationServiceApiHandler;
 import tools.vitruv.methodologist.apihandler.SetupServiceApiHandler;
+import tools.vitruv.methodologist.exception.LatestChangesNotSavedException;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.PublishInProgressException;
 import tools.vitruv.methodologist.general.FileEnumType;
@@ -105,6 +107,8 @@ public class VsumVersionService {
   private final ObjectMapper objectMapper;
   private final Duration abandonRunningAfter;
   private final TransactionTemplate snapshotTransaction;
+  private final TransactionTemplate accessCheckTransaction;
+  private final CollaborationServiceApiHandler collaborationServiceApiHandler;
   private final ApplicationEventPublisher applicationEventPublisher;
 
   /**
@@ -125,6 +129,8 @@ public class VsumVersionService {
    * @param setupServiceTimeoutSeconds the setup-service response timeout; a build running longer
    *     than that plus {@link #ABANDON_MARGIN} can no longer succeed
    * @param transactionManager used for the explicit transactions of a publish
+   * @param collaborationServiceApiHandler saves the latest changes of the shared document before a
+   *     publish takes its snapshot
    * @param applicationEventPublisher announces the start of a publish
    */
   public VsumVersionService(
@@ -146,6 +152,7 @@ public class VsumVersionService {
                   + "}")
           long setupServiceTimeoutSeconds,
       PlatformTransactionManager transactionManager,
+      CollaborationServiceApiHandler collaborationServiceApiHandler,
       ApplicationEventPublisher applicationEventPublisher) {
     this.vsumRepository = vsumRepository;
     this.vsumUserRepository = vsumUserRepository;
@@ -162,6 +169,9 @@ public class VsumVersionService {
     this.abandonRunningAfter = Duration.ofSeconds(setupServiceTimeoutSeconds).plus(ABANDON_MARGIN);
     this.snapshotTransaction = new TransactionTemplate(transactionManager);
     this.snapshotTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+    this.accessCheckTransaction = new TransactionTemplate(transactionManager);
+    this.accessCheckTransaction.setReadOnly(true);
+    this.collaborationServiceApiHandler = collaborationServiceApiHandler;
     this.applicationEventPublisher = applicationEventPublisher;
   }
 
@@ -175,8 +185,17 @@ public class VsumVersionService {
    * @throws AccessDeniedException if the caller is a viewer or not part of the VSUM
    * @throws PublishInProgressException if an earlier publish of the VSUM is still building
    * @throws NotFoundException if the VSUM lacks the files needed for a build
+   * @throws LatestChangesNotSavedException if the collaboration server could not save the latest
+   *     changes; nothing is published then
    */
   public VsumBuildResponse publish(String callerEmail, Long vsumId) {
+    // Checked first, so that only users who may publish make the collaboration server save. In a
+    // transaction of its own: a query outside one would leave the request's connection in an open
+    // transaction (auto-commit is off), in which the snapshot can no longer set its isolation
+    // level.
+    accessCheckTransaction.executeWithoutResult(status -> findPublisher(callerEmail, vsumId));
+    // Edits on the canvas reach the database only seconds later; the snapshot must include them.
+    collaborationServiceApiHandler.requestFlush(vsumId);
     VsumBuildResponse build;
     try {
       build =
