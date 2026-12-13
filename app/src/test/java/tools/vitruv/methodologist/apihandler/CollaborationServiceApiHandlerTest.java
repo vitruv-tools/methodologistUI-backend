@@ -26,6 +26,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import tools.vitruv.methodologist.apihandler.dto.response.KeycloakWebToken;
+import tools.vitruv.methodologist.exception.LatestChangesNotSavedException;
 import tools.vitruv.methodologist.exception.UncheckedRuntimeException;
 
 @ExtendWith(MockitoExtension.class)
@@ -246,6 +247,47 @@ class CollaborationServiceApiHandlerTest {
   }
 
   @Test
+  void requestFlush_postsToTheFlushEndpoint_withTheServiceAccountToken()
+      throws InterruptedException {
+    givenTokens("service-token");
+    collaborationServer.enqueue(new MockResponse().setResponseCode(204));
+
+    handler.requestFlush(42L);
+
+    RecordedRequest request = collaborationServer.takeRequest(1, TimeUnit.SECONDS);
+    assertThat(request).isNotNull();
+    assertThat(request.getMethod()).isEqualTo("POST");
+    assertThat(request.getPath()).isEqualTo("/internal/projects/42/flush");
+    assertThat(request.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer service-token");
+  }
+
+  @Test
+  void requestFlush_failsWithTheReason_whenTheChangesCouldNotBeSaved_withoutRetrying() {
+    givenTokens("service-token");
+    collaborationServer.enqueue(
+        new MockResponse()
+            .setResponseCode(409)
+            .setHeader("Content-Type", "text/plain")
+            .setBody("View names must be unique"));
+
+    assertThatThrownBy(() -> handler.requestFlush(1L))
+        .isInstanceOf(LatestChangesNotSavedException.class)
+        .hasMessage("The latest changes could not be saved: View names must be unique");
+    assertThat(collaborationServer.getRequestCount()).isOne();
+  }
+
+  @Test
+  void requestFlush_retries_whenTheCollaborationServerFails() {
+    givenTokens("service-token");
+    collaborationServer.enqueue(new MockResponse().setResponseCode(503));
+    collaborationServer.enqueue(new MockResponse().setResponseCode(204));
+
+    handler.requestFlush(1L);
+
+    assertThat(collaborationServer.getRequestCount()).isEqualTo(2);
+  }
+
+  @Test
   void requestAccessCheck_postsToTheProjectCheckAccessEndpoint_withTheServiceAccountToken()
       throws InterruptedException {
     givenTokens("service-token");
@@ -397,6 +439,7 @@ class CollaborationServiceApiHandlerTest {
     unconfigured.requestClose(1L);
     unconfigured.requestAccessCheck(1L);
     unconfigured.requestUserAccessCheck(1L);
+    unconfigured.requestFlush(1L);
 
     assertThat(unconfigured.isEnabled()).isFalse();
     verifyNoInteractions(keycloakApiHandler);
