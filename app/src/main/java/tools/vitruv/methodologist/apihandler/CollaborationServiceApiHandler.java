@@ -22,8 +22,8 @@ import tools.vitruv.methodologist.exception.LatestChangesNotSavedException;
  * Component responsible for calling the internal API of the collaboration server, which keeps the
  * shared document of every open project. The backend tells it to reload a changed project, to close
  * a removed one, to check the open connections of a project or a user again after access was taken
- * away, to save a project's latest changes before it is published, and to fetch a project's
- * publish status again after a publish started or ended. No request has a body.
+ * away, to save a project's latest changes before it is published, and to fetch a project's publish
+ * status again after a publish started or ended. No request has a body.
  *
  * <p>The backend authenticates as its own service account (Keycloak client {@code
  * methodologist-backend}, realm role {@code methodologist-backend}) with the client credentials
