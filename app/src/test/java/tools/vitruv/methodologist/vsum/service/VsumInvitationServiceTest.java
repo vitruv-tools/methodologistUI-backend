@@ -177,8 +177,9 @@ class VsumInvitationServiceTest {
   @Test
   void invite_throwsNotFound_whenVsumMissing() {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.empty());
+    VsumInvitationPostRequest invitation = request(INVITEE_EMAIL);
 
-    assertThatThrownBy(() -> service.invite(OWNER_ID, request(INVITEE_EMAIL)))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, invitation))
         .isInstanceOf(NotFoundException.class);
 
     verifyNoInteractions(mailService);
@@ -189,8 +190,9 @@ class VsumInvitationServiceTest {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
     when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.empty());
+    VsumInvitationPostRequest invitation = request(INVITEE_EMAIL);
 
-    assertThatThrownBy(() -> service.invite(OWNER_ID, request(INVITEE_EMAIL)))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, invitation))
         .isInstanceOf(AccessDeniedException.class);
 
     verifyNoInteractions(mailService);
@@ -203,8 +205,9 @@ class VsumInvitationServiceTest {
         VsumUser.builder().vsum(vsum).user(owner).role(VsumRole.VIEWER).build();
     when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(viewerMembership));
+    VsumInvitationPostRequest invitation = request(INVITEE_EMAIL);
 
-    assertThatThrownBy(() -> service.invite(OWNER_ID, request(INVITEE_EMAIL)))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, invitation))
         .isInstanceOf(AccessDeniedException.class);
 
     verifyNoInteractions(mailService);
@@ -243,8 +246,9 @@ class VsumInvitationServiceTest {
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
     when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, OWNER_ID))
         .thenReturn(Optional.of(ownerMembership()));
+    VsumInvitationPostRequest invitation = request("Owner@Example.com");
 
-    assertThatThrownBy(() -> service.invite(OWNER_ID, request("Owner@Example.com")))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, invitation))
         .isInstanceOf(OwnerCannotAddSelfAsMemberException.class);
 
     verifyNoInteractions(keycloakService);
@@ -264,8 +268,9 @@ class VsumInvitationServiceTest {
     when(vsumUserRepository.existsByVsumAndVsum_RemovedAtIsNullAndUserAndUser_RemovedAtIsNull(
             vsum, invitee))
         .thenReturn(true);
+    VsumInvitationPostRequest invitation = request(INVITEE_EMAIL);
 
-    assertThatThrownBy(() -> service.invite(OWNER_ID, request(INVITEE_EMAIL)))
+    assertThatThrownBy(() -> service.invite(OWNER_ID, invitation))
         .isInstanceOf(DuplicateVsumMembershipException.class);
 
     verify(vsumUserService, never()).create(any(), any(), any());

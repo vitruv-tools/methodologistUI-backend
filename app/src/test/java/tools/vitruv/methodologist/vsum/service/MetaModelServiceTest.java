@@ -903,8 +903,9 @@ class MetaModelServiceTest {
         .thenReturn(Optional.of(newEcore));
     when(setupServiceApiHandler.generateGenModelOrThrow(newEcore))
         .thenThrow(new SetupServiceException("invalid ecore"));
+    Long metaModelId = metaModel.getId();
 
-    assertThatThrownBy(() -> metaModelService.update(callerId, metaModel.getId(), request))
+    assertThatThrownBy(() -> metaModelService.update(callerId, metaModelId, request))
         .isInstanceOf(SetupServiceException.class)
         .hasMessageContaining("invalid ecore");
 
@@ -928,8 +929,9 @@ class MetaModelServiceTest {
     Long callerId = 1L;
     when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(metaModel.getId())).thenReturn(Optional.of(metaModel));
+    Long metaModelId = metaModel.getId();
 
-    assertThatThrownBy(() -> metaModelService.update(callerId, metaModel.getId(), request))
+    assertThatThrownBy(() -> metaModelService.update(callerId, metaModelId, request))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(ECORE_FILE_ID_NOT_FOUND_ERROR);
 
