@@ -51,13 +51,13 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
    *
    * @param id the identifier of the file storage entry
    * @param type the expected file type
-   * @param callerEmail the email of the owning active user
+   * @param callerId the ID of the owning active user
    * @return the matching file storage entry if it exists, belongs to the caller, and has the
    *     expected type; otherwise an empty optional
    */
   @SuppressWarnings("checkstyle:MethodName")
-  Optional<FileStorage> findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-      Long id, FileEnumType type, String callerEmail);
+  Optional<FileStorage> findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+      Long id, FileEnumType type, Long callerId);
 
   /**
    * Retrieves all {@link FileStorage} entities matching the given set of IDs and file type.
@@ -70,18 +70,17 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
 
   /**
    * Finds a {@link tools.vitruv.methodologist.general.model.FileStorage} by its id when the owning
-   * user's email matches the supplied callerEmail and the user has not been removed (i.e. {@code
+   * user's ID matches the supplied callerId and the user has not been removed (i.e. {@code
    * user.removedAt} is {@code null}).
    *
    * @param id the identifier of the file storage entry (must not be {@code null})
-   * @param callerEmail the email address of the caller / owning user to match (must not be {@code
-   *     null})
+   * @param callerId the ID of the caller / owning user to match (must not be {@code null})
    * @return an {@link java.util.Optional} containing the matching {@link
    *     tools.vitruv.methodologist.general.model.FileStorage} if present and the user is not
    *     removed; otherwise an empty {@link java.util.Optional}
    */
   @SuppressWarnings("checkstyle:MethodName")
-  Optional<FileStorage> findByIdAndUser_EmailAndUser_RemovedAtIsNull(Long id, String callerEmail);
+  Optional<FileStorage> findByIdAndUser_IdAndUser_RemovedAtIsNull(Long id, Long callerId);
 
   /**
    * Checks whether the active user with the given email may read a file: either they uploaded it,
@@ -90,7 +89,7 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
    * of one of its published versions refers to.
    *
    * @param fileId the identifier of the file storage entry
-   * @param callerEmail the email of the requesting user
+   * @param callerId the ID of the requesting user
    * @return {@code true} if the file exists and the caller may read it
    */
   @Query(
@@ -98,10 +97,10 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
       select count(f) > 0 from FileStorage f
       where f.id = :fileId
         and (
-          (lower(f.user.email) = lower(:callerEmail) and f.user.removedAt is null)
+          (f.user.id = :callerId and f.user.removedAt is null)
           or exists (
             select 1 from VsumUser vu
-            where lower(vu.user.email) = lower(:callerEmail)
+            where vu.user.id = :callerId
               and vu.user.removedAt is null
               and vu.vsum.removedAt is null
               and (
@@ -129,7 +128,7 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
                   select 1 from VsumVersion ver join ver.contentFiles cf
                   where ver.vsum = vu.vsum and cf = f))))
       """)
-  boolean isReadableBy(@Param("fileId") Long fileId, @Param("callerEmail") String callerEmail);
+  boolean isReadableBy(@Param("fileId") Long fileId, @Param("callerId") Long callerId);
 
   /**
    * Finds the reaction files among the given ids that may be attached to relations of a VSUM: those
@@ -138,7 +137,7 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
    * type, and files that do not exist, are not returned.
    *
    * @param fileIds the file ids requested by the caller
-   * @param callerEmail the email of the requesting user
+   * @param callerId the ID of the requesting user
    * @param vsum the VSUM the relations belong to
    * @return the matching reaction files; ids that are missing from the result must be rejected
    */
@@ -148,7 +147,7 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
       WHERE f.id IN :fileIds
         AND f.type = tools.vitruv.methodologist.general.FileEnumType.REACTION
         AND (
-          (LOWER(f.user.email) = LOWER(:callerEmail) AND f.user.removedAt IS NULL)
+          (f.user.id = :callerId AND f.user.removedAt IS NULL)
           OR EXISTS (
             SELECT 1 FROM MetaModelRelation r
             WHERE r.vsum = :vsum AND r.reactionFileStorage = f)
@@ -158,7 +157,7 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
       """)
   List<FileStorage> findAttachableReactionFiles(
       @Param("fileIds") Set<Long> fileIds,
-      @Param("callerEmail") String callerEmail,
+      @Param("callerId") Long callerId,
       @Param("vsum") Vsum vsum);
 
   /**

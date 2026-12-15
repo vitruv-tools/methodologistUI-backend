@@ -45,7 +45,7 @@ import tools.vitruv.methodologist.vsum.service.VsumValidationService;
 @SpringBootTest(classes = VsumValidationControllerTest.TestApplication.class)
 class VsumValidationControllerTest {
 
-  private static final String CALLER_EMAIL = "alice@example.com";
+  private static final Long CALLER_ID = 1L;
   private static final String URL = "/api/v1/vsums/7/validation";
 
   @Autowired WebApplicationContext context;
@@ -66,7 +66,7 @@ class VsumValidationControllerTest {
 
   @Test
   void returnsTheLatestResult() throws Exception {
-    when(vsumValidationService.findLatestResult(CALLER_EMAIL, 7L))
+    when(vsumValidationService.findLatestResult(CALLER_ID, 7L))
         .thenReturn(
             Optional.of(
                 VsumValidationResponse.builder()
@@ -89,7 +89,7 @@ class VsumValidationControllerTest {
 
   @Test
   void returnsNullData_whenNothingWasValidatedYet() throws Exception {
-    when(vsumValidationService.findLatestResult(CALLER_EMAIL, 7L)).thenReturn(Optional.empty());
+    when(vsumValidationService.findLatestResult(CALLER_ID, 7L)).thenReturn(Optional.empty());
 
     mockMvc
         .perform(get(URL).with(user()))
@@ -99,7 +99,7 @@ class VsumValidationControllerTest {
 
   @Test
   void isForbidden_whenTheServiceDeniesAccess() throws Exception {
-    when(vsumValidationService.findLatestResult(CALLER_EMAIL, 7L))
+    when(vsumValidationService.findLatestResult(CALLER_ID, 7L))
         .thenThrow(new AccessDeniedException("denied"));
 
     mockMvc.perform(get(URL).with(user())).andExpect(status().isForbidden());
@@ -109,14 +109,14 @@ class VsumValidationControllerTest {
   void isForbidden_withoutAToken() throws Exception {
     mockMvc.perform(get(URL)).andExpect(status().isForbidden());
 
-    verify(vsumValidationService, never()).findLatestResult(any(String.class), any(Long.class));
+    verify(vsumValidationService, never()).findLatestResult(any(Long.class), any(Long.class));
   }
 
   @Test
   void isForbidden_forATokenWithoutTheUserRole() throws Exception {
     mockMvc.perform(get(URL).with(caller(List.of()))).andExpect(status().isForbidden());
 
-    verify(vsumValidationService, never()).findLatestResult(any(String.class), any(Long.class));
+    verify(vsumValidationService, never()).findLatestResult(any(Long.class), any(Long.class));
   }
 
   private static RequestPostProcessor user() {
@@ -124,9 +124,8 @@ class VsumValidationControllerTest {
   }
 
   private static RequestPostProcessor caller(List<GrantedAuthority> authorities) {
-    Jwt jwt =
-        Jwt.withTokenValue("token").header("alg", "none").claim("email", CALLER_EMAIL).build();
-    return authentication(new KeycloakAuthentication(jwt, authorities));
+    Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").subject("caller-sub").build();
+    return authentication(new KeycloakAuthentication(jwt, authorities, CALLER_ID));
   }
 
   @SpringBootConfiguration

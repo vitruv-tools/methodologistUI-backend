@@ -61,7 +61,7 @@ public class LspVsumAccessInterceptor implements HandshakeInterceptor {
     if (vsumId == null) {
       return reject(response, HttpStatus.BAD_REQUEST);
     }
-    if (!vsumUserService.isMember(vsumId, authentication.getParsedToken().getEmail())) {
+    if (!vsumUserService.isMember(vsumId, authentication.getUserId())) {
       return reject(response, HttpStatus.FORBIDDEN);
     }
     attributes.put(AbstractLspWebSocketHandler.VSUM_ID_ATTRIBUTE, vsumId);

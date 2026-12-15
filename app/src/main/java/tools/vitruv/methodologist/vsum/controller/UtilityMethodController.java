@@ -55,8 +55,8 @@ public class UtilityMethodController {
   @PreAuthorize("isAuthenticated()")
   public ResponseEntity<List<UtilityMethodResponse>> getAll(
       KeycloakAuthentication authentication, @PathVariable Long vsumId) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.ok(service.findAll(email, vsumId));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.ok(service.findAll(callerId, vsumId));
   }
 
   /**
@@ -73,8 +73,9 @@ public class UtilityMethodController {
       KeycloakAuthentication authentication,
       @PathVariable Long vsumId,
       @Valid @RequestBody UtilityMethodRequest request) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.status(HttpStatus.CREATED).body(service.create(email, vsumId, request));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.status(HttpStatus.CREATED)
+        .body(service.create(callerId, vsumId, request));
   }
 
   /**
@@ -93,8 +94,8 @@ public class UtilityMethodController {
       @PathVariable Long vsumId,
       @PathVariable Long utilityMethodId,
       @Valid @RequestBody UtilityMethodRequest request) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.ok(service.update(email, vsumId, utilityMethodId, request));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.ok(service.update(callerId, vsumId, utilityMethodId, request));
   }
 
   /**
@@ -111,8 +112,8 @@ public class UtilityMethodController {
       KeycloakAuthentication authentication,
       @PathVariable Long vsumId,
       @PathVariable Long utilityMethodId) {
-    String email = authentication.getParsedToken().getEmail();
-    service.delete(email, vsumId, utilityMethodId);
+    Long callerId = authentication.getUserId();
+    service.delete(callerId, vsumId, utilityMethodId);
     return ResponseEntity.noContent().build();
   }
 
@@ -134,8 +135,8 @@ public class UtilityMethodController {
       @PathVariable Long vsumId,
       @RequestParam(required = false) Long utilityMethodId,
       @RequestBody UtilityMethodRequest request) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.ok(service.preview(email, vsumId, utilityMethodId, request));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.ok(service.preview(callerId, vsumId, utilityMethodId, request));
   }
 
   /**
@@ -155,8 +156,8 @@ public class UtilityMethodController {
       @PathVariable Long vsumId,
       @RequestParam String name,
       @RequestParam(required = false) Long utilityMethodId) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.ok(service.checkName(email, vsumId, name, utilityMethodId));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.ok(service.checkName(callerId, vsumId, name, utilityMethodId));
   }
 
   /**
@@ -170,8 +171,8 @@ public class UtilityMethodController {
   @PreAuthorize("isAuthenticated()")
   public ResponseEntity<UtilityMethodClassResponse> generatedClass(
       KeycloakAuthentication authentication, @PathVariable Long vsumId) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.ok(service.generatedClass(email, vsumId));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.ok(service.generatedClass(callerId, vsumId));
   }
 
   /**
@@ -185,7 +186,7 @@ public class UtilityMethodController {
   @PreAuthorize("isAuthenticated()")
   public ResponseEntity<List<UtilityMethodTypeResponse>> availableTypes(
       KeycloakAuthentication authentication, @PathVariable Long vsumId) {
-    String email = authentication.getParsedToken().getEmail();
-    return ResponseEntity.ok(service.availableTypes(email, vsumId));
+    Long callerId = authentication.getUserId();
+    return ResponseEntity.ok(service.availableTypes(callerId, vsumId));
   }
 }

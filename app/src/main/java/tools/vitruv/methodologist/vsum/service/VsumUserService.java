@@ -89,17 +89,17 @@ public class VsumUserService {
    * Retrieves all users who have access to the specified VSUM, including the owner. Only callers
    * with the {@link VsumRole#OWNER} or {@link VsumRole#MEMBER} role in the VSUM may list them.
    *
-   * @param callerEmail the email of the requesting user
+   * @param callerId the ID of the requesting user
    * @param vsumId the ID of the VSUM
    * @return a list of {@link VsumUserResponse} DTOs representing the users of the VSUM
-   * @throws NotFoundException if the caller's email is not found
+   * @throws NotFoundException if the caller is not found
    * @throws AccessDeniedException if the caller is a viewer or not part of the VSUM
    */
   @Transactional(readOnly = true)
-  public List<VsumUserResponse> findAllMemberByVsum(String callerEmail, Long vsumId) {
+  public List<VsumUserResponse> findAllMemberByVsum(Long callerId, Long vsumId) {
     var user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new NotFoundException(USER_EMAIL_NOT_FOUND_ERROR));
     var vsumUsers = vsumUserRepository.findAllByVsum_Id(vsumId);
 
@@ -120,7 +120,7 @@ public class VsumUserService {
    * Throws an exception if the caller is not the owner, if the owner tries to add themselves, or if
    * the user is already a member.
    *
-   * @param callerEmail the email of the user requesting to add a member
+   * @param callerId the ID of the user requesting to add a member
    * @param vsumUserPostRequest the request containing VSUM and user details
    * @return the created VSUM user relationship
    * @throws NotFoundException if the VSUM or user is not found
@@ -130,7 +130,7 @@ public class VsumUserService {
    *     already a member of the VSUM
    */
   @Transactional
-  public VsumUser addMember(String callerEmail, VsumUserPostRequest vsumUserPostRequest) {
+  public VsumUser addMember(Long callerId, VsumUserPostRequest vsumUserPostRequest) {
     Vsum vsum =
         vsumRepository
             .findByIdAndRemovedAtIsNull(vsumUserPostRequest.getVsumId())
@@ -138,7 +138,7 @@ public class VsumUserService {
 
     VsumUser callerMembership =
         vsumUserRepository
-            .findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, callerEmail)
+            .findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, callerId)
             .orElseThrow(OwnerRequiredException::new);
     if (callerMembership.getRole() != VsumRole.OWNER) {
       throw new OwnerRequiredException();
@@ -167,14 +167,14 @@ public class VsumUserService {
    * owner. Publishes a {@link VsumAccessChangedEvent}, so the collaboration server disconnects the
    * removed user once the removal is committed.
    *
-   * @param callerEmail the email of the user requesting the deletion
+   * @param callerId the ID of the user requesting the deletion
    * @param id the ID of the VSUM user relationship to delete
    * @throws NotFoundException if the member to be removed is not found
    * @throws OwnerRequiredException if the caller is not the owner of the VSUM
    * @throws IllegalArgumentException if attempting to remove the owner role
    */
   @Transactional
-  public void deleteMember(String callerEmail, Long id) {
+  public void deleteMember(Long callerId, Long id) {
     VsumUser vsumUser =
         vsumUserRepository
             .findById(id)
@@ -182,7 +182,7 @@ public class VsumUserService {
 
     VsumUser callerMembership =
         vsumUserRepository
-            .findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsumUser.getVsum(), callerEmail)
+            .findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsumUser.getVsum(), callerId)
             .orElseThrow(OwnerRequiredException::new);
     if (callerMembership.getRole() != VsumRole.OWNER) {
       throw new OwnerRequiredException();
@@ -202,21 +202,20 @@ public class VsumUserService {
   }
 
   /**
-   * Checks whether the user with the given email is an active member of the given VSUM, in any
-   * role.
+   * Checks whether the user with the given ID is an active member of the given VSUM, in any role.
    *
    * @param vsumId the ID of the VSUM
-   * @param email the user's email
+   * @param userId the ID of the user
    * @return {@code true} if both the user and the VSUM exist and are not removed and the user is a
-   *     member; {@code false} otherwise, including for {@code null} or blank arguments
+   *     member; {@code false} otherwise, including for {@code null} arguments
    */
   @Transactional(readOnly = true)
-  public boolean isMember(Long vsumId, String email) {
-    if (vsumId == null || email == null || email.isBlank()) {
+  public boolean isMember(Long vsumId, Long userId) {
+    if (vsumId == null || userId == null) {
       return false;
     }
     return vsumUserRepository
-        .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, email)
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, userId)
         .isPresent();
   }
 }

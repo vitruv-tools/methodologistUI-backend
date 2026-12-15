@@ -47,15 +47,15 @@ public interface MetaModelRepository extends CrudRepository<MetaModel, Long> {
   List<MetaModel> findAllByIdInAndSourceIsNull(Set<Long> metaModelIds);
 
   /**
-   * Finds a metamodel by its ID and the associated user's email address.
+   * Finds a metamodel by its ID and the ID of the user who owns it.
    *
    * @param id the unique identifier of the metamodel to find
-   * @param callerEmail the email address of the user who owns the metamodel
+   * @param callerId the ID of the user who owns the metamodel
    * @return Optional containing the found MetaModel if it exists and belongs to the specified user,
    *     or empty if no match is found
    */
   @SuppressWarnings("checkstyle:MethodName")
-  Optional<MetaModel> findByIdAndUser_Email(Long id, String callerEmail);
+  Optional<MetaModel> findByIdAndUser_Id(Long id, Long callerId);
 
   /**
    * Returns whether the user already has an active library metamodel with this name and version.

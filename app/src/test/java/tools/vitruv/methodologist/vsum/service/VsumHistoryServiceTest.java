@@ -314,12 +314,12 @@ class VsumHistoryServiceTest {
 
   @Test
   void findAllByVsumId_returnsMappedList_whenHistoriesExist() {
-    String callerEmail = "user@example.com";
+    Long callerId = 1L;
     Long vsumId = 42L;
     VsumHistory h1 = VsumHistory.builder().id(1L).build();
     VsumHistory h2 = VsumHistory.builder().id(2L).build();
 
-    when(vsumHistoryRepository.getVsumHistories(vsumId, callerEmail)).thenReturn(List.of(h1, h2));
+    when(vsumHistoryRepository.getVsumHistories(vsumId, callerId)).thenReturn(List.of(h1, h2));
 
     VsumHistoryResponse r1 = VsumHistoryResponse.builder().id(1L).build();
     VsumHistoryResponse r2 = VsumHistoryResponse.builder().id(2L).build();
@@ -327,10 +327,10 @@ class VsumHistoryServiceTest {
     when(vsumHistoryMapper.toVsumHistoryResponse(h1)).thenReturn(r1);
     when(vsumHistoryMapper.toVsumHistoryResponse(h2)).thenReturn(r2);
 
-    List<VsumHistoryResponse> result = service.findAllByVsumId(callerEmail, vsumId);
+    List<VsumHistoryResponse> result = service.findAllByVsumId(callerId, vsumId);
 
     assertThat(result).containsExactly(r1, r2);
-    verify(vsumHistoryRepository).getVsumHistories(vsumId, callerEmail);
+    verify(vsumHistoryRepository).getVsumHistories(vsumId, callerId);
     verify(vsumHistoryMapper).toVsumHistoryResponse(h1);
     verify(vsumHistoryMapper).toVsumHistoryResponse(h2);
   }
@@ -338,66 +338,63 @@ class VsumHistoryServiceTest {
   @Test
   void findAllByVsumId_returnsEmptyList_whenNoHistoriesExist() {
     Long vsumId = 777L;
-    String callerEmail = "user@example.com";
+    Long callerId = 1L;
 
-    when(vsumHistoryRepository.getVsumHistories(vsumId, callerEmail)).thenReturn(List.of());
+    when(vsumHistoryRepository.getVsumHistories(vsumId, callerId)).thenReturn(List.of());
 
-    List<VsumHistoryResponse> result = service.findAllByVsumId(callerEmail, vsumId);
+    List<VsumHistoryResponse> result = service.findAllByVsumId(callerId, vsumId);
 
     assertThat(result).isEmpty();
-    verify(vsumHistoryRepository).getVsumHistories(vsumId, callerEmail);
+    verify(vsumHistoryRepository).getVsumHistories(vsumId, callerId);
     verify(vsumHistoryMapper, never()).toVsumHistoryResponse(any(VsumHistory.class));
   }
 
   @Test
   void revert_throwsAccessDenied_whenCallerNotFoundOrInactive() {
-    String callerEmail = "missing@ex.com";
+    Long callerId = 99L;
     Long historyId = 10L;
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.empty());
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.revert(callerEmail, historyId))
+    assertThatThrownBy(() -> service.revert(callerId, historyId))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
     verify(vsumHistoryRepository, never()).findById(any());
     verify(vsumUserRepository, never())
-        .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(any(), any());
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(any(), any());
     verify(vsumSyncService, never()).applySyncChanges(any(), any(), any(), anyBoolean());
     verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void revert_throwsNotFound_whenHistoryEntryDoesNotExist() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
 
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     Long historyId = 11L;
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.revert(callerEmail, historyId))
+    assertThatThrownBy(() -> service.revert(callerId, historyId))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_HISTORY_ID_NOT_FOUND_ERROR);
 
     verify(vsumUserRepository, never())
-        .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(any(), any());
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(any(), any());
     verify(vsumSyncService, never()).applySyncChanges(any(), any(), any(), anyBoolean());
     verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void revert_throwsAccessDenied_whenCallerHasNoAccessToVsumOfHistory() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
 
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     Vsum vsum = new Vsum();
     vsum.setId(100L);
@@ -406,12 +403,11 @@ class VsumHistoryServiceTest {
     VsumHistory history = VsumHistory.builder().id(historyId).vsum(vsum).build();
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
 
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.revert(callerEmail, historyId))
+    assertThatThrownBy(() -> service.revert(callerId, historyId))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -421,20 +417,18 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_throwsAccessDenied_whenCallerIsAViewer() {
-    String callerEmail = "u@ex.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(new User()));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(new User()));
     Vsum vsum = new Vsum();
     vsum.setId(100L);
     Long historyId = 12L;
     when(vsumHistoryRepository.findById(historyId))
         .thenReturn(Optional.of(VsumHistory.builder().id(historyId).vsum(vsum).build()));
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.VIEWER).build()));
 
-    assertThatThrownBy(() -> service.revert(callerEmail, historyId))
+    assertThatThrownBy(() -> service.revert(callerId, historyId))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -444,12 +438,11 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_createsAuditSnapshot_thenAppliesRecordedChanges_withoutCreatingHistoryAgain() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
 
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     Vsum vsum = new Vsum();
     vsum.setId(101L);
@@ -472,12 +465,11 @@ class VsumHistoryServiceTest {
         VsumHistory.builder().id(historyId).vsum(vsum).representation(rep).build();
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
 
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.MEMBER).build()));
 
-    service.revert(callerEmail, historyId);
+    service.revert(callerId, historyId);
 
     ArgumentCaptor<VsumSyncChangesPutRequest> reqCap =
         ArgumentCaptor.forClass(VsumSyncChangesPutRequest.class);
@@ -500,11 +492,10 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_keepsTheEntryRevertedTo_whenTheAuditSnapshotExceedsTheLimit() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     Vsum vsum = new Vsum();
     vsum.setId(102L);
     Long historyId = 14L;
@@ -515,16 +506,15 @@ class VsumHistoryServiceTest {
             .representation(new VsumRepresentation())
             .build();
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.OWNER).build()));
     when(vsumHistoryRepository.countByVsum(vsum)).thenReturn(6L);
     VsumHistory oldestOther = VsumHistory.builder().id(15L).vsum(vsum).build();
     when(vsumHistoryRepository.findTopByVsumAndIdNotOrderByCreatedAtAscIdAsc(vsum, historyId))
         .thenReturn(Optional.of(oldestOther));
 
-    service.revert(callerEmail, historyId);
+    service.revert(callerId, historyId);
 
     verify(vsumHistoryRepository).delete(oldestOther);
     verify(vsumHistoryRepository, never()).findTopByVsumOrderByCreatedAtAscIdAsc(any());
@@ -536,10 +526,9 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_publishesNoChangeEvent_whenApplyingTheRecordedChangesFails() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
     User user = new User();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     Vsum vsum = new Vsum();
     vsum.setId(102L);
     Long historyId = 14L;
@@ -551,15 +540,14 @@ class VsumHistoryServiceTest {
                     .vsum(vsum)
                     .representation(new VsumRepresentation())
                     .build()));
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.MEMBER).build()));
     doThrow(new NotFoundException("meta model gone"))
         .when(vsumSyncService)
         .applySyncChanges(eq(vsum), eq(user), any(VsumSyncChangesPutRequest.class), eq(false));
 
-    assertThatThrownBy(() -> service.revert(callerEmail, historyId))
+    assertThatThrownBy(() -> service.revert(callerId, historyId))
         .isInstanceOf(NotFoundException.class);
 
     verifyNoInteractions(applicationEventPublisher);
@@ -567,12 +555,11 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_mapsNullCollectionsToEmptyLists() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
 
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     Vsum vsum = new Vsum();
     vsum.setId(102L);
@@ -585,12 +572,11 @@ class VsumHistoryServiceTest {
         VsumHistory.builder().id(historyId).vsum(vsum).representation(rep).build();
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
 
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.MEMBER).build()));
 
-    service.revert(callerEmail, historyId);
+    service.revert(callerId, historyId);
 
     ArgumentCaptor<VsumSyncChangesPutRequest> reqCap =
         ArgumentCaptor.forClass(VsumSyncChangesPutRequest.class);
@@ -603,12 +589,11 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_filtersNullRelationsWhileMapping() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
 
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     Vsum vsum = new Vsum();
     vsum.setId(103L);
@@ -631,12 +616,11 @@ class VsumHistoryServiceTest {
         VsumHistory.builder().id(historyId).vsum(vsum).representation(rep).build();
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
 
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.MEMBER).build()));
 
-    service.revert(callerEmail, historyId);
+    service.revert(callerId, historyId);
 
     ArgumentCaptor<VsumSyncChangesPutRequest> reqCap =
         ArgumentCaptor.forClass(VsumSyncChangesPutRequest.class);
@@ -647,12 +631,11 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_mapsViewsToViewRequests_whenRepresentationContainsViews() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
 
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     Vsum vsum = new Vsum();
     vsum.setId(104L);
@@ -688,12 +671,11 @@ class VsumHistoryServiceTest {
         VsumHistory.builder().id(historyId).vsum(vsum).representation(rep).build();
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
 
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.MEMBER).build()));
 
-    service.revert(callerEmail, historyId);
+    service.revert(callerId, historyId);
 
     ArgumentCaptor<VsumSyncChangesPutRequest> reqCap =
         ArgumentCaptor.forClass(VsumSyncChangesPutRequest.class);
@@ -733,12 +715,11 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_mapsNullViewsToEmptyViewRequests() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
 
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     Vsum vsum = new Vsum();
     vsum.setId(105L);
@@ -751,12 +732,11 @@ class VsumHistoryServiceTest {
         VsumHistory.builder().id(historyId).vsum(vsum).representation(rep).build();
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
 
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.MEMBER).build()));
 
-    service.revert(callerEmail, historyId);
+    service.revert(callerId, historyId);
 
     ArgumentCaptor<VsumSyncChangesPutRequest> reqCap =
         ArgumentCaptor.forClass(VsumSyncChangesPutRequest.class);
@@ -767,12 +747,11 @@ class VsumHistoryServiceTest {
 
   @Test
   void revert_mapsFineGranularRelations_andAllowsNullCoarseReactionFile() {
-    String callerEmail = "u@ex.com";
+    Long callerId = 1L;
 
     User user = new User();
-    user.setEmail(callerEmail);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     Vsum vsum = new Vsum();
     vsum.setId(106L);
@@ -805,12 +784,11 @@ class VsumHistoryServiceTest {
     VsumHistory history =
         VsumHistory.builder().id(historyId).vsum(vsum).representation(rep).build();
     when(vsumHistoryRepository.findById(historyId)).thenReturn(Optional.of(history));
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
         .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.MEMBER).build()));
 
-    service.revert(callerEmail, historyId);
+    service.revert(callerId, historyId);
 
     ArgumentCaptor<VsumSyncChangesPutRequest> reqCap =
         ArgumentCaptor.forClass(VsumSyncChangesPutRequest.class);

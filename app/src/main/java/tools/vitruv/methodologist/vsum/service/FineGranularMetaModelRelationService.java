@@ -46,38 +46,38 @@ public class FineGranularMetaModelRelationService {
   /**
    * Creates fine-granular relations for the given requests.
    *
-   * @param callerUserEmail the email of the caller
+   * @param callerId the ID of the caller
    * @param requestMap the map of requests to parent relations
    * @param reactionFileAccess whose reaction files may be attached
    */
   @Transactional
   public void create(
-      String callerUserEmail,
+      Long callerId,
       Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap,
       ReactionFileAccess reactionFileAccess) {
-    createOrUpdate(callerUserEmail, requestMap, false, reactionFileAccess);
+    createOrUpdate(callerId, requestMap, false, reactionFileAccess);
   }
 
   /**
    * Updates fine-granular relations for the given requests.
    *
-   * @param callerUserEmail the email of the caller
+   * @param callerId the ID of the caller
    * @param requestMap the map of requests to parent relations
    * @param reactionFileAccess whose reaction files may be attached
    */
   @Transactional
   public void update(
-      String callerUserEmail,
+      Long callerId,
       Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap,
       ReactionFileAccess reactionFileAccess) {
-    createOrUpdate(callerUserEmail, requestMap, true, reactionFileAccess);
+    createOrUpdate(callerId, requestMap, true, reactionFileAccess);
   }
 
   /**
    * Diffs nested fine-granular children of the given coarse relations and applies create, update,
    * and delete. Snapshots history at most once via {@code vsumHistorySaveSupplier}.
    *
-   * @param callerEmail the email of the caller
+   * @param callerId the ID of the caller
    * @param metaModelRelationRequestToRelation remaining coarse requests mapped to persisted
    *     relations
    * @param vsumHistorySaveSupplier memoized history snapshot
@@ -85,7 +85,7 @@ public class FineGranularMetaModelRelationService {
    */
   @Transactional
   public void update(
-      String callerEmail,
+      Long callerId,
       Map<MetaModelRelationRequest, MetaModelRelation> metaModelRelationRequestToRelation,
       MemoizedSupplier<Boolean> vsumHistorySaveSupplier,
       ReactionFileAccess reactionFileAccess) {
@@ -169,7 +169,7 @@ public class FineGranularMetaModelRelationService {
                   Collectors.toMap(
                       Map.Entry::getKey,
                       e -> metaModelRelationRequestToRelation.get(e.getValue())));
-      createOrUpdate(callerEmail, map, false, reactionFileAccess);
+      createOrUpdate(callerId, map, false, reactionFileAccess);
     }
 
     if (!toUpdateFineGranularMmr.isEmpty()) {
@@ -177,7 +177,7 @@ public class FineGranularMetaModelRelationService {
           toUpdateFineGranularMmr.entrySet().stream()
               .collect(
                   Collectors.toMap(Map.Entry::getKey, e -> e.getValue().getMetaModelRelation()));
-      createOrUpdate(callerEmail, map, true, reactionFileAccess);
+      createOrUpdate(callerId, map, true, reactionFileAccess);
     }
   }
 
@@ -185,13 +185,13 @@ public class FineGranularMetaModelRelationService {
    * Creates or updates relations for the given requests. Requires a reaction file id or a low-code
    * template.
    *
-   * @param callerUserEmail the email of the caller
+   * @param callerId the ID of the caller
    * @param requestMap the map of requests to parent relations
    * @param allowUpdate whether an existing id may be updated
    * @param reactionFileAccess whose reaction files may be attached
    */
   protected void createOrUpdate(
-      String callerUserEmail,
+      Long callerId,
       Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requestMap,
       boolean allowUpdate,
       ReactionFileAccess reactionFileAccess) {
@@ -231,7 +231,7 @@ public class FineGranularMetaModelRelationService {
                 .findAttachable(
                     fileStorageRepository,
                     Set.of(request.getReactionFileStorageId()),
-                    callerUserEmail,
+                    callerId,
                     relation.getVsum())
                 .stream()
                 .findFirst()
@@ -241,7 +241,7 @@ public class FineGranularMetaModelRelationService {
           builder
               .reactionFileStorage(
                   lowCodeReactionService.generateAndSaveReaction(
-                      callerUserEmail, lowCodeRequest, existingFile))
+                      callerId, lowCodeRequest, existingFile))
               .lowCodeReactionTemplate(lowCodeRequest.getName())
               .lowCodeReactionTemplateParams(lowCodeRequest.toTemplateData());
         } else {
@@ -254,8 +254,7 @@ public class FineGranularMetaModelRelationService {
         lowCodeRequest.setRegenerate(false);
         builder
             .reactionFileStorage(
-                lowCodeReactionService.generateAndSaveReaction(
-                    callerUserEmail, lowCodeRequest, null))
+                lowCodeReactionService.generateAndSaveReaction(callerId, lowCodeRequest, null))
             .lowCodeReactionTemplate(lowCodeRequest.getName())
             .lowCodeReactionTemplateParams(lowCodeRequest.toTemplateData());
       }

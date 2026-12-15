@@ -207,6 +207,7 @@ class CollaborationReloadIntegrationTest {
       // drop the requests of earlier tests
     }
     editor = new User();
+    editor.setId(USER_ID);
     editor.setEmail(CALLER_EMAIL);
     vsum = new Vsum();
     vsum.setId(VSUM_ID);
@@ -220,7 +221,7 @@ class CollaborationReloadIntegrationTest {
 
     transaction.executeWithoutResult(
         status -> {
-          vsumService.update(CALLER_EMAIL, VSUM_ID, new VsumSyncChangesPutRequest());
+          vsumService.update(USER_ID, VSUM_ID, new VsumSyncChangesPutRequest());
           assertThat(notifications.scheduled()).isZero();
         });
 
@@ -239,7 +240,7 @@ class CollaborationReloadIntegrationTest {
     givenMember(VsumRole.MEMBER);
     givenProjectMetaModelNamed("Old name");
 
-    vsumService.updateMetaModelName(CALLER_EMAIL, VSUM_ID, META_MODEL_ID, "New name");
+    vsumService.updateMetaModelName(USER_ID, VSUM_ID, META_MODEL_ID, "New name");
 
     assertOneReloadSent();
   }
@@ -249,7 +250,7 @@ class CollaborationReloadIntegrationTest {
     givenMember(VsumRole.MEMBER);
     givenProjectMetaModelNamed("Same name");
 
-    vsumService.updateMetaModelName(CALLER_EMAIL, VSUM_ID, META_MODEL_ID, "Same name");
+    vsumService.updateMetaModelName(USER_ID, VSUM_ID, META_MODEL_ID, "Same name");
 
     assertNoReloadSent();
   }
@@ -260,7 +261,7 @@ class CollaborationReloadIntegrationTest {
     givenProjectMetaModelNamed("Name");
     givenEcoreUpdateChanges(true);
 
-    vsumService.updateMetaModelEcore(CALLER_EMAIL, VSUM_ID, META_MODEL_ID, "<edited/>");
+    vsumService.updateMetaModelEcore(USER_ID, VSUM_ID, META_MODEL_ID, "<edited/>");
 
     assertOneReloadSent();
   }
@@ -271,7 +272,7 @@ class CollaborationReloadIntegrationTest {
     givenProjectMetaModelNamed("Name");
     givenEcoreUpdateChanges(false);
 
-    vsumService.updateMetaModelEcore(CALLER_EMAIL, VSUM_ID, META_MODEL_ID, "<edited/>");
+    vsumService.updateMetaModelEcore(USER_ID, VSUM_ID, META_MODEL_ID, "<edited/>");
 
     assertNoReloadSent();
   }
@@ -282,7 +283,7 @@ class CollaborationReloadIntegrationTest {
 
     transaction.executeWithoutResult(
         status -> {
-          vsumHistoryService.revert(CALLER_EMAIL, HISTORY_ID);
+          vsumHistoryService.revert(USER_ID, HISTORY_ID);
           assertThat(notifications.scheduled()).isZero();
         });
 
@@ -304,7 +305,7 @@ class CollaborationReloadIntegrationTest {
 
     transaction.executeWithoutResult(
         status -> {
-          vsumService.update(CALLER_EMAIL, VSUM_ID, new VsumSyncChangesPutRequest());
+          vsumService.update(USER_ID, VSUM_ID, new VsumSyncChangesPutRequest());
           status.setRollbackOnly();
         });
 
@@ -315,7 +316,7 @@ class CollaborationReloadIntegrationTest {
   void revert_sendsNoReload_whenTheRevertIsDenied() throws InterruptedException {
     givenRevertableHistory(VsumRole.VIEWER);
 
-    assertThatThrownBy(() -> vsumHistoryService.revert(CALLER_EMAIL, HISTORY_ID))
+    assertThatThrownBy(() -> vsumHistoryService.revert(USER_ID, HISTORY_ID))
         .isInstanceOf(AccessDeniedException.class);
 
     assertNoReloadSent();
@@ -327,7 +328,7 @@ class CollaborationReloadIntegrationTest {
     givenMember(VsumRole.MEMBER);
     COLLABORATION_STATUS.set(503);
 
-    assertThatCode(() -> vsumService.update(CALLER_EMAIL, VSUM_ID, new VsumSyncChangesPutRequest()))
+    assertThatCode(() -> vsumService.update(USER_ID, VSUM_ID, new VsumSyncChangesPutRequest()))
         .doesNotThrowAnyException();
 
     assertThat(notifications.scheduled()).isOne();
@@ -344,7 +345,7 @@ class CollaborationReloadIntegrationTest {
 
     transaction.executeWithoutResult(
         status -> {
-          vsumService.remove(CALLER_EMAIL, VSUM_ID);
+          vsumService.remove(USER_ID, VSUM_ID);
           assertThat(notifications.scheduled()).isZero();
         });
 
@@ -357,7 +358,7 @@ class CollaborationReloadIntegrationTest {
 
     transaction.executeWithoutResult(
         status -> {
-          vsumService.remove(CALLER_EMAIL, VSUM_ID);
+          vsumService.remove(USER_ID, VSUM_ID);
           status.setRollbackOnly();
         });
 
@@ -367,11 +368,11 @@ class CollaborationReloadIntegrationTest {
   @Test
   void deletePermanently_sendsOneClose_afterDeletingTheProjectData() throws InterruptedException {
     vsum.setRemovedAt(Instant.now());
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            VSUM_ID, CALLER_EMAIL))
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            VSUM_ID, USER_ID))
         .thenReturn(Optional.of(vsum));
 
-    vsumService.deletePermanently(CALLER_EMAIL, VSUM_ID);
+    vsumService.deletePermanently(USER_ID, VSUM_ID);
 
     verify(vsumCleanupService).deleteProjectData(vsum);
     assertOneNotificationSent("close");
@@ -382,7 +383,7 @@ class CollaborationReloadIntegrationTest {
     givenMembershipToRemove(VsumRole.OWNER);
 
     int scheduled =
-        scheduledBeforeTheCommit(() -> vsumUserService.deleteMember(CALLER_EMAIL, MEMBERSHIP_ID));
+        scheduledBeforeTheCommit(() -> vsumUserService.deleteMember(USER_ID, MEMBERSHIP_ID));
 
     assertThat(scheduled).isZero();
     verify(vsumUserRepository).delete(any(VsumUser.class));
@@ -393,7 +394,7 @@ class CollaborationReloadIntegrationTest {
   void deleteMember_inItsOwnTransaction_sendsOneAccessCheck() throws InterruptedException {
     givenMembershipToRemove(VsumRole.OWNER);
 
-    vsumUserService.deleteMember(CALLER_EMAIL, MEMBERSHIP_ID);
+    vsumUserService.deleteMember(USER_ID, MEMBERSHIP_ID);
 
     assertOneNotificationSent("check-access");
   }
@@ -404,7 +405,7 @@ class CollaborationReloadIntegrationTest {
 
     transaction.executeWithoutResult(
         status -> {
-          vsumUserService.deleteMember(CALLER_EMAIL, MEMBERSHIP_ID);
+          vsumUserService.deleteMember(USER_ID, MEMBERSHIP_ID);
           status.setRollbackOnly();
         });
 
@@ -415,7 +416,7 @@ class CollaborationReloadIntegrationTest {
   void deleteMember_sendsNoAccessCheck_whenTheRemovalIsDenied() throws InterruptedException {
     givenMembershipToRemove(VsumRole.MEMBER);
 
-    assertThatThrownBy(() -> vsumUserService.deleteMember(CALLER_EMAIL, MEMBERSHIP_ID))
+    assertThatThrownBy(() -> vsumUserService.deleteMember(USER_ID, MEMBERSHIP_ID))
         .isInstanceOf(OwnerRequiredException.class);
 
     assertNoReloadSent();
@@ -425,7 +426,7 @@ class CollaborationReloadIntegrationTest {
   void removeAccount_sendsOneUserAccessCheck_onlyAfterTheCommit() throws InterruptedException {
     givenOwnAccount();
 
-    int scheduled = scheduledBeforeTheCommit(() -> userService.remove(CALLER_EMAIL, USER_ID));
+    int scheduled = scheduledBeforeTheCommit(() -> userService.remove(USER_ID, USER_ID));
 
     assertThat(scheduled).isZero();
     assertOneRequestSent("/internal/users/" + USER_ID + "/check-access");
@@ -435,7 +436,7 @@ class CollaborationReloadIntegrationTest {
   void removeAccount_inItsOwnTransaction_sendsOneUserAccessCheck() throws InterruptedException {
     givenOwnAccount();
 
-    userService.remove(CALLER_EMAIL, USER_ID);
+    userService.remove(USER_ID, USER_ID);
 
     assertOneRequestSent("/internal/users/" + USER_ID + "/check-access");
   }
@@ -447,7 +448,7 @@ class CollaborationReloadIntegrationTest {
 
     transaction.executeWithoutResult(
         status -> {
-          userService.remove(CALLER_EMAIL, USER_ID);
+          userService.remove(USER_ID, USER_ID);
           status.setRollbackOnly();
         });
 
@@ -539,15 +540,14 @@ class CollaborationReloadIntegrationTest {
   }
 
   private void givenOwnedVsum() {
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(VSUM_ID, CALLER_EMAIL))
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(VSUM_ID, USER_ID))
         .thenReturn(Optional.of(vsum));
     when(vsumRepository.save(vsum)).thenReturn(vsum);
   }
 
   private void givenMember(VsumRole role) {
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                VSUM_ID, CALLER_EMAIL))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            VSUM_ID, USER_ID))
         .thenReturn(Optional.of(VsumUser.builder().vsum(vsum).user(editor).role(role).build()));
   }
 
@@ -567,15 +567,13 @@ class CollaborationReloadIntegrationTest {
                     .user(member)
                     .role(VsumRole.MEMBER)
                     .build()));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, CALLER_EMAIL))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, USER_ID))
         .thenReturn(
             Optional.of(VsumUser.builder().vsum(vsum).user(editor).role(callerRole).build()));
   }
 
   private void givenOwnAccount() {
-    editor.setId(USER_ID);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(CALLER_EMAIL))
-        .thenReturn(Optional.of(editor));
+    when(userRepository.findByIdAndRemovedAtIsNull(USER_ID)).thenReturn(Optional.of(editor));
   }
 
   private void givenProjectMetaModelNamed(String name) {
@@ -599,8 +597,7 @@ class CollaborationReloadIntegrationTest {
   }
 
   private void givenRevertableHistory(VsumRole role) {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(CALLER_EMAIL))
-        .thenReturn(Optional.of(editor));
+    when(userRepository.findByIdAndRemovedAtIsNull(USER_ID)).thenReturn(Optional.of(editor));
     when(vsumHistoryRepository.findById(HISTORY_ID))
         .thenReturn(
             Optional.of(

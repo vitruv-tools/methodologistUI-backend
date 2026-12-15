@@ -31,8 +31,8 @@ import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.VsumVersion;
 
 /**
- * Runs the JPQL of {@link FileStorageRepository#isReadableBy(Long, String)}, {@link
- * FileStorageRepository#findAttachableReactionFiles(Set, String, Vsum)} and {@link
+ * Runs the JPQL of {@link FileStorageRepository#isReadableBy(Long, Long)}, {@link
+ * FileStorageRepository#findAttachableReactionFiles(Set, Long, Vsum)} and {@link
  * FileStorageRepository#findReactionFilesAttachableByEditors(Set, Vsum)} against an in-memory H2
  * database, since a mocked repository cannot show that the access rule itself is right. The
  * persistence unit is built by hand, without a Spring Boot context.
@@ -127,36 +127,31 @@ class FileStorageRepositoryAccessTest {
 
   @Test
   void uploaderCanRead() {
-    assertThat(isReadableBy(ecore, "uploader@example.com")).isTrue();
-  }
-
-  @Test
-  void emailMatchIgnoresCase() {
-    assertThat(isReadableBy(ecore, "UPLOADER@Example.com")).isTrue();
+    assertThat(isReadableBy(ecore, uploader)).isTrue();
   }
 
   @Test
   void vsumMemberCanReadFileUploadedBySomeoneElse() {
-    assertThat(isReadableBy(ecore, "member@example.com")).isTrue();
+    assertThat(isReadableBy(ecore, member)).isTrue();
   }
 
   @Test
   void strangerCannotRead() {
-    assertThat(isReadableBy(ecore, "stranger@example.com")).isFalse();
+    assertThat(isReadableBy(ecore, stranger)).isFalse();
   }
 
   @Test
   void vsumMemberCanReadAVersionCopyOfTheProject() {
     FileStorage copy = persistVersionWithContentCopy(vsum, uploader);
 
-    assertThat(isReadableBy(copy, "member@example.com")).isTrue();
+    assertThat(isReadableBy(copy, member)).isTrue();
   }
 
   @Test
   void strangerCannotReadAVersionCopy() {
     FileStorage copy = persistVersionWithContentCopy(vsum, uploader);
 
-    assertThat(isReadableBy(copy, "stranger@example.com")).isFalse();
+    assertThat(isReadableBy(copy, stranger)).isFalse();
   }
 
   @Test
@@ -168,7 +163,7 @@ class FileStorageRepositoryAccessTest {
     persist(VsumUser.builder().vsum(other).user(stranger).role(VsumRole.MEMBER).build());
     FileStorage copy = persistVersionWithContentCopy(vsum, uploader);
 
-    assertThat(isReadableBy(copy, "stranger@example.com")).isFalse();
+    assertThat(isReadableBy(copy, stranger)).isFalse();
   }
 
   @Test
@@ -176,7 +171,7 @@ class FileStorageRepositoryAccessTest {
     vsum.setRemovedAt(Instant.now());
     em.flush();
 
-    assertThat(isReadableBy(ecore, "member@example.com")).isFalse();
+    assertThat(isReadableBy(ecore, member)).isFalse();
   }
 
   @Test
@@ -184,7 +179,7 @@ class FileStorageRepositoryAccessTest {
     member.setRemovedAt(Instant.now());
     em.flush();
 
-    assertThat(isReadableBy(ecore, "member@example.com")).isFalse();
+    assertThat(isReadableBy(ecore, member)).isFalse();
   }
 
   @Test
@@ -192,27 +187,27 @@ class FileStorageRepositoryAccessTest {
     uploader.setRemovedAt(Instant.now());
     em.flush();
 
-    assertThat(isReadableBy(ecore, "uploader@example.com")).isFalse();
+    assertThat(isReadableBy(ecore, uploader)).isFalse();
   }
 
   @Test
   void unknownFileIsNotReadable() {
-    assertThat(isReadableBy(-1L, "uploader@example.com")).isFalse();
+    assertThat(isReadableBy(-1L, uploader.getId())).isFalse();
   }
 
   @Test
   void ownReactionFileIsAttachable() {
     FileStorage reaction = persist(file(uploader, FileEnumType.REACTION));
 
-    assertThat(attachable(reaction, "uploader@example.com")).containsExactly(reaction);
+    assertThat(attachable(reaction, uploader)).containsExactly(reaction);
   }
 
   @Test
   void otherUsersReactionFileIsNotAttachable() {
     FileStorage reaction = persist(file(uploader, FileEnumType.REACTION));
 
-    assertThat(attachable(reaction, "stranger@example.com")).isEmpty();
-    assertThat(attachable(reaction, "member@example.com")).isEmpty();
+    assertThat(attachable(reaction, stranger)).isEmpty();
+    assertThat(attachable(reaction, member)).isEmpty();
   }
 
   @Test
@@ -220,7 +215,7 @@ class FileStorageRepositoryAccessTest {
     FileStorage reaction = persist(file(uploader, FileEnumType.REACTION));
     persistRelation(vsum, reaction);
 
-    assertThat(attachable(reaction, "member@example.com")).containsExactly(reaction);
+    assertThat(attachable(reaction, member)).containsExactly(reaction);
   }
 
   @Test
@@ -232,12 +227,12 @@ class FileStorageRepositoryAccessTest {
     FileStorage reaction = persist(file(uploader, FileEnumType.REACTION));
     persistRelation(other, reaction);
 
-    assertThat(attachable(reaction, "member@example.com")).isEmpty();
+    assertThat(attachable(reaction, member)).isEmpty();
   }
 
   @Test
   void ownFileOfAnotherTypeIsNotAttachableAsReaction() {
-    assertThat(attachable(ecore, "uploader@example.com")).isEmpty();
+    assertThat(attachable(ecore, uploader)).isEmpty();
   }
 
   @Test
@@ -308,12 +303,12 @@ class FileStorageRepositoryAccessTest {
     assertThat(attachableForEditors(memberEcore)).isEmpty();
   }
 
-  private List<FileStorage> attachable(FileStorage file, String email) {
+  private List<FileStorage> attachable(FileStorage file, User caller) {
     return em.createQuery(
-            query("findAttachableReactionFiles", Set.class, String.class, Vsum.class),
+            query("findAttachableReactionFiles", Set.class, Long.class, Vsum.class),
             FileStorage.class)
         .setParameter("fileIds", Set.of(file.getId()))
-        .setParameter("callerEmail", email)
+        .setParameter("callerId", caller.getId())
         .setParameter("vsum", vsum)
         .getResultList();
   }
@@ -377,19 +372,19 @@ class FileStorageRepositoryAccessTest {
         .build();
   }
 
-  private boolean isReadableBy(FileStorage file, String email) {
-    return isReadableBy(file.getId(), email);
+  private boolean isReadableBy(FileStorage file, User caller) {
+    return isReadableBy(file.getId(), caller.getId());
   }
 
-  private boolean isReadableBy(Long fileId, String email) {
+  private boolean isReadableBy(Long fileId, Long callerId) {
     return em.createQuery(readableQuery(), Boolean.class)
         .setParameter("fileId", fileId)
-        .setParameter("callerEmail", email)
+        .setParameter("callerId", callerId)
         .getSingleResult();
   }
 
   private static String readableQuery() {
-    return query("isReadableBy", Long.class, String.class);
+    return query("isReadableBy", Long.class, Long.class);
   }
 
   /** Reads the JPQL from the repository annotation so the test cannot drift from production. */

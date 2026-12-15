@@ -43,7 +43,7 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository;
 @ExtendWith(MockitoExtension.class)
 class MetaModelRelationServiceTest {
 
-  private static final String CALLER = "u@ex.com";
+  private static final Long CALLER = 7L;
 
   @Mock MetaModelRelationRepository metaModelRelationRepository;
 

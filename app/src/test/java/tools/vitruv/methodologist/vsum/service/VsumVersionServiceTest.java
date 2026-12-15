@@ -75,6 +75,7 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
 @ExtendWith(MockitoExtension.class)
 class VsumVersionServiceTest {
 
+  private static final Long CALLER_ID = 1L;
   private static final String EMAIL = "owner@example.com";
   private static final Long VSUM_ID = 7L;
   private static final Long BUILD_ID = 42L;
@@ -120,6 +121,7 @@ class VsumVersionServiceTest {
   @BeforeEach
   void setUp() {
     user = new User();
+    user.setId(CALLER_ID);
     user.setEmail(EMAIL);
     vsum = new Vsum();
     vsum.setId(VSUM_ID);
@@ -130,8 +132,8 @@ class VsumVersionServiceTest {
     lenient()
         .when(
             vsumUserRepository
-                .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                    VSUM_ID, EMAIL))
+                .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+                    VSUM_ID, CALLER_ID))
         .thenReturn(Optional.of(member));
 
     ecore = file(1L, "a.ecore", "ecore", null);
@@ -203,7 +205,7 @@ class VsumVersionServiceTest {
 
   @Test
   void publish_storesAPendingVersionOfCopies_andStartsItsBuild() {
-    VsumBuildResponse build = service.publish(EMAIL, VSUM_ID);
+    VsumBuildResponse build = service.publish(CALLER_ID, VSUM_ID);
 
     assertThat(build.getId()).isEqualTo(BUILD_ID);
     assertThat(build.getFingerprint()).isEqualTo(inputs.fingerprint());
@@ -232,7 +234,7 @@ class VsumVersionServiceTest {
 
   @Test
   void publish_keepsTheVersionUnchanged_whenTheWorkingCopysFileIsEditedAfterwards() {
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
     FileStorage copy = savedVersion().getEcores().get(0);
 
     ecore.getData()[0] = 'X';
@@ -244,7 +246,7 @@ class VsumVersionServiceTest {
 
   @Test
   void publish_storesTheProjectAsOnTheCanvas_pointingAtCopies() {
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
     VsumVersion version = savedVersion();
     VsumVersionContent content = contentOf(version);
 
@@ -281,7 +283,7 @@ class VsumVersionServiceTest {
 
   @Test
   void publish_pointsTheMetaModelsAssignedToAViewAtCopies() {
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
     VsumVersion version = savedVersion();
 
     MetaModelResponse assigned =
@@ -295,7 +297,7 @@ class VsumVersionServiceTest {
     // The fine-grained relation uses the relation's own reaction file.
     when(vsumService.toDetailsResponse(vsum)).thenReturn(details(2L, 2L));
 
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
     VsumVersion version = savedVersion();
 
     MetaModelRelationResponse relation =
@@ -317,7 +319,7 @@ class VsumVersionServiceTest {
     when(vsumService.toDetailsResponse(vsum)).thenReturn(details(null, null));
     ruleSet.setOclFile(null);
 
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
     VsumVersionContent content = contentOf(savedVersion());
 
     assertThat(content.project().getMetaModelsRelation().get(0).getReactionFileStorageId())
@@ -329,7 +331,7 @@ class VsumVersionServiceTest {
 
   @Test
   void publish_keepsTheContentUnchanged_whenAFileIsEditedAfterwards() {
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
     VsumVersion version = savedVersion();
     FileStorage copy =
         copyWithId(version, contentOf(version).project().getViews().get(0).getFileStorageId());
@@ -343,7 +345,7 @@ class VsumVersionServiceTest {
   void publish_isAllowedForOwners() {
     member.setRole(VsumRole.OWNER);
 
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
 
     verify(vsumBuildService).submit(BUILD_ID);
   }
@@ -352,7 +354,7 @@ class VsumVersionServiceTest {
   void publish_isDeniedForViewers() {
     member.setRole(VsumRole.VIEWER);
 
-    assertThatThrownBy(() -> service.publish(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.publish(CALLER_ID, VSUM_ID))
         .isInstanceOf(AccessDeniedException.class);
 
     verify(vsumBuildService, never()).queue(any(), any(), anyString());
@@ -362,7 +364,7 @@ class VsumVersionServiceTest {
 
   @Test
   void publish_isDeniedForUsersWithoutAccess() {
-    assertThatThrownBy(() -> service.publish("stranger@example.com", VSUM_ID))
+    assertThatThrownBy(() -> service.publish(2L, VSUM_ID))
         .isInstanceOf(AccessDeniedException.class);
 
     verify(vsumBuildService, never()).queue(any(), any(), anyString());
@@ -371,7 +373,7 @@ class VsumVersionServiceTest {
 
   @Test
   void publish_savesTheLatestChangesOfTheSharedDocument_beforeTakingTheSnapshot() {
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
 
     InOrder order = inOrder(collaborationServiceApiHandler, inputCollector);
     order.verify(collaborationServiceApiHandler).requestFlush(VSUM_ID);
@@ -384,7 +386,7 @@ class VsumVersionServiceTest {
         .when(collaborationServiceApiHandler)
         .requestFlush(VSUM_ID);
 
-    assertThatThrownBy(() -> service.publish(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.publish(CALLER_ID, VSUM_ID))
         .isInstanceOf(LatestChangesNotSavedException.class)
         .hasMessage("The latest changes could not be saved: View names must be unique");
 
@@ -398,7 +400,7 @@ class VsumVersionServiceTest {
     when(vsumVersionRepository.findFirstByVsumAndNumberIsNull(vsum))
         .thenReturn(Optional.of(pending(VsumBuildStatus.RUNNING, Instant.now(), Instant.now())));
 
-    assertThatThrownBy(() -> service.publish(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.publish(CALLER_ID, VSUM_ID))
         .isInstanceOf(PublishInProgressException.class);
 
     verify(vsumBuildService, never()).queue(any(), any(), anyString());
@@ -411,7 +413,7 @@ class VsumVersionServiceTest {
     when(vsumVersionRepository.save(any(VsumVersion.class)))
         .thenThrow(new DataIntegrityViolationException("uq_vsum_version_one_pending"));
 
-    assertThatThrownBy(() -> service.publish(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.publish(CALLER_ID, VSUM_ID))
         .isInstanceOf(PublishInProgressException.class);
 
     verify(vsumBuildService, never()).submit(anyLong());
@@ -425,7 +427,7 @@ class VsumVersionServiceTest {
     when(vsumVersionRepository.findFirstByVsumAndNumberIsNull(vsum))
         .thenReturn(Optional.of(queued));
 
-    assertThatThrownBy(() -> service.publish(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.publish(CALLER_ID, VSUM_ID))
         .isInstanceOf(PublishInProgressException.class);
 
     verify(vsumBuildService, never()).fail(anyLong(), anyString());
@@ -438,7 +440,7 @@ class VsumVersionServiceTest {
     when(vsumVersionRepository.findFirstByVsumAndNumberIsNull(vsum))
         .thenReturn(Optional.of(running));
 
-    assertThatThrownBy(() -> service.publish(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.publish(CALLER_ID, VSUM_ID))
         .isInstanceOf(PublishInProgressException.class);
 
     verify(vsumBuildService, never()).fail(anyLong(), anyString());
@@ -454,7 +456,7 @@ class VsumVersionServiceTest {
     VsumVersion stuck = pending(VsumBuildStatus.RUNNING, startedAt, startedAt);
     when(vsumVersionRepository.findFirstByVsumAndNumberIsNull(vsum)).thenReturn(Optional.of(stuck));
 
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
 
     InOrder order = inOrder(vsumBuildService, vsumVersionRepository);
     order.verify(vsumBuildService).fail(PENDING_BUILD_ID, VsumVersionService.STUCK_ERROR);
@@ -469,7 +471,7 @@ class VsumVersionServiceTest {
     when(vsumVersionRepository.findFirstByVsumAndNumberIsNull(vsum))
         .thenReturn(Optional.of(leftOver));
 
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
 
     verify(vsumBuildService).fail(PENDING_BUILD_ID, VsumVersionService.STUCK_ERROR);
     verify(vsumBuildService).submit(BUILD_ID);
@@ -483,7 +485,8 @@ class VsumVersionServiceTest {
         .thenReturn(Optional.of(pending(VsumBuildStatus.RUNNING, longAgo, longAgo)));
     when(inputCollector.collect(vsum)).thenThrow(new NotFoundException("metamodels"));
 
-    assertThatThrownBy(() -> service.publish(EMAIL, VSUM_ID)).isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> service.publish(CALLER_ID, VSUM_ID))
+        .isInstanceOf(NotFoundException.class);
 
     verify(vsumBuildService, never()).fail(anyLong(), anyString());
     verify(vsumBuildService, never()).submit(anyLong());
@@ -573,7 +576,7 @@ class VsumVersionServiceTest {
     when(vsumVersionRepository.findFirstByVsumAndNumberIsNotNullOrderByNumberDesc(vsum))
         .thenReturn(Optional.of(latest));
 
-    VsumVersionResponse response = service.findLatest(EMAIL, VSUM_ID);
+    VsumVersionResponse response = service.findLatest(CALLER_ID, VSUM_ID);
 
     assertThat(response.getNumber()).isEqualTo(3);
     assertThat(response.getCreatedBy()).isEqualTo(EMAIL);
@@ -583,13 +586,13 @@ class VsumVersionServiceTest {
 
   @Test
   void findLatest_throwsNotFound_whenNothingWasPublished() {
-    assertThatThrownBy(() -> service.findLatest(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.findLatest(CALLER_ID, VSUM_ID))
         .isInstanceOf(NotFoundException.class);
   }
 
   @Test
   void findLatest_isDeniedForUsersWithoutAccess() {
-    assertThatThrownBy(() -> service.findLatest("stranger@example.com", VSUM_ID))
+    assertThatThrownBy(() -> service.findLatest(2L, VSUM_ID))
         .isInstanceOf(AccessDeniedException.class);
   }
 
@@ -598,7 +601,7 @@ class VsumVersionServiceTest {
     member.setRole(VsumRole.VIEWER);
     VsumVersion latest = publishedVersionWithContent(ocl.getId());
 
-    VsumVersionContentResponse response = service.findLatestContent(EMAIL, VSUM_ID);
+    VsumVersionContentResponse response = service.findLatestContent(CALLER_ID, VSUM_ID);
 
     assertThat(response.getNumber()).isEqualTo(3);
     assertThat(response.getCreatedBy()).isEqualTo(EMAIL);
@@ -622,7 +625,7 @@ class VsumVersionServiceTest {
   void findLatestContent_returnsEmptyOcl_forARuleSetWithoutFile() {
     publishedVersionWithContent(null);
 
-    VsumVersionContentResponse response = service.findLatestContent(EMAIL, VSUM_ID);
+    VsumVersionContentResponse response = service.findLatestContent(CALLER_ID, VSUM_ID);
 
     assertThat(response.getRuleSets())
         .singleElement()
@@ -631,7 +634,7 @@ class VsumVersionServiceTest {
 
   @Test
   void findLatestContent_throwsNotFound_whenNothingWasPublished() {
-    assertThatThrownBy(() -> service.findLatestContent(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.findLatestContent(CALLER_ID, VSUM_ID))
         .isInstanceOf(NotFoundException.class);
   }
 
@@ -642,13 +645,13 @@ class VsumVersionServiceTest {
     when(vsumVersionRepository.findFirstByVsumAndNumberIsNotNullOrderByNumberDesc(vsum))
         .thenReturn(Optional.of(latest));
 
-    assertThatThrownBy(() -> service.findLatestContent(EMAIL, VSUM_ID))
+    assertThatThrownBy(() -> service.findLatestContent(CALLER_ID, VSUM_ID))
         .isInstanceOf(NotFoundException.class);
   }
 
   @Test
   void findLatestContent_isDeniedForUsersWithoutAccess() {
-    assertThatThrownBy(() -> service.findLatestContent("stranger@example.com", VSUM_ID))
+    assertThatThrownBy(() -> service.findLatestContent(2L, VSUM_ID))
         .isInstanceOf(AccessDeniedException.class);
   }
 

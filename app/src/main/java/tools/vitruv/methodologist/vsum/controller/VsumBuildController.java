@@ -67,8 +67,8 @@ public class VsumBuildController {
       KeycloakAuthentication authentication,
       @PathVariable Long id,
       @RequestParam(defaultValue = "false") boolean force) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    VsumBuildService.BuildRequest request = vsumBuildService.requestBuild(callerEmail, id, force);
+    Long callerId = authentication.getUserId();
+    VsumBuildService.BuildRequest request = vsumBuildService.requestBuild(callerId, id, force);
 
     ResponseTemplateDto<VsumBuildResponse> body =
         ResponseTemplateDto.<VsumBuildResponse>builder()
@@ -95,8 +95,8 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseEntity<byte[]> downloadProject(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    byte[] project = vsumBuildService.generateProject(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    byte[] project = vsumBuildService.generateProject(callerId, id);
 
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(APPLICATION_ZIP);
@@ -121,10 +121,10 @@ public class VsumBuildController {
       @PathVariable Long id,
       @RequestParam(defaultValue = "0") int pageNumber,
       @RequestParam(defaultValue = "20") int pageSize) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     Pageable pageable = PageRequest.of(pageNumber, pageSize);
     return ResponseTemplateDto.<List<VsumBuildResponse>>builder()
-        .data(vsumBuildService.findAll(callerEmail, id, pageable))
+        .data(vsumBuildService.findAll(callerId, id, pageable))
         .build();
   }
 
@@ -142,9 +142,9 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<VsumBuildResponse> findById(
       KeycloakAuthentication authentication, @PathVariable Long id, @PathVariable Long buildId) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<VsumBuildResponse>builder()
-        .data(vsumBuildService.findBuild(callerEmail, id, buildId))
+        .data(vsumBuildService.findBuild(callerId, id, buildId))
         .build();
   }
 
@@ -162,8 +162,8 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseEntity<byte[]> downloadArtifact(
       KeycloakAuthentication authentication, @PathVariable Long id, @PathVariable Long buildId) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    byte[] jar = vsumBuildService.getArtifact(callerEmail, id, buildId);
+    Long callerId = authentication.getUserId();
+    byte[] jar = vsumBuildService.getArtifact(callerId, id, buildId);
 
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(APPLICATION_JAR);
@@ -188,8 +188,8 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseEntity<byte[]> downloadBundle(
       KeycloakAuthentication authentication, @PathVariable Long id, @PathVariable Long buildId) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    byte[] jar = vsumBuildService.getArtifact(callerEmail, id, buildId);
+    Long callerId = authentication.getUserId();
+    byte[] jar = vsumBuildService.getArtifact(callerId, id, buildId);
     byte[] bundle = vsumDeploymentBundleService.createDeploymentBundle(jar);
 
     HttpHeaders headers = new HttpHeaders();
@@ -217,8 +217,8 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseEntity<ResponseTemplateDto<VsumBuildResponse>> publish(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    VsumBuildResponse build = vsumVersionService.publish(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    VsumBuildResponse build = vsumVersionService.publish(callerId, id);
     return ResponseEntity.status(HttpStatus.ACCEPTED)
         .body(
             ResponseTemplateDto.<VsumBuildResponse>builder()
@@ -240,9 +240,9 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<VsumVersionResponse> findLatestVersion(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<VsumVersionResponse>builder()
-        .data(vsumVersionService.findLatest(callerEmail, id))
+        .data(vsumVersionService.findLatest(callerId, id))
         .build();
   }
 
@@ -260,9 +260,9 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<VsumVersionContentResponse> findLatestVersionContent(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<VsumVersionContentResponse>builder()
-        .data(vsumVersionService.findLatestContent(callerEmail, id))
+        .data(vsumVersionService.findLatestContent(callerId, id))
         .build();
   }
 }

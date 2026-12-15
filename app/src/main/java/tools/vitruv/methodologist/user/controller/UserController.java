@@ -104,8 +104,8 @@ public class UserController {
   public ResponseTemplateDto<Void> verifyOtp(
       KeycloakAuthentication authentication,
       @Valid @RequestBody UserPutVerifyRequest userPutVerifyRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    userService.verifyOtp(callerEmail, userPutVerifyRequest);
+    Long callerId = authentication.getUserId();
+    userService.verifyOtp(callerId, userPutVerifyRequest);
     return ResponseTemplateDto.<Void>builder().message(VERIFIED_USER_SUCCESSFULLY).build();
   }
 
@@ -122,8 +122,8 @@ public class UserController {
   @GetMapping("/v1/users/resend-otp")
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> resendOtp(KeycloakAuthentication authentication) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    userService.resendOtp(callerEmail);
+    Long callerId = authentication.getUserId();
+    userService.resendOtp(callerId);
     return ResponseTemplateDto.<Void>builder().message(RESEND_OTP_WAS_SUCCESSFULLY).build();
   }
 
@@ -152,9 +152,9 @@ public class UserController {
   /**
    * Changes the authenticated caller's password.
    *
-   * <p>Requires the caller to have the `user` role. Extracts the caller's email from the provided
-   * {@link KeycloakAuthentication}, delegates validation and update to {@code userService}, and
-   * returns a response containing a success message.
+   * <p>Requires the caller to have the `user` role. Takes the caller's ID from the provided {@link
+   * KeycloakAuthentication}, delegates validation and update to {@code userService}, and returns a
+   * response containing a success message.
    *
    * @param authentication the {@link KeycloakAuthentication} containing the caller's parsed token
    *     and email
@@ -169,8 +169,8 @@ public class UserController {
   public ResponseTemplateDto<Void> changePassword(
       KeycloakAuthentication authentication,
       @Valid @RequestBody UserPutChangePasswordRequest userPutChangePasswordRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    userService.changePassword(callerEmail, userPutChangePasswordRequest);
+    Long callerId = authentication.getUserId();
+    userService.changePassword(callerId, userPutChangePasswordRequest);
     return ResponseTemplateDto.<Void>builder().message(YOUR_PASSWORD_CHANGE_WAS_SUCCESSFUL).build();
   }
 
@@ -183,11 +183,10 @@ public class UserController {
    */
   @GetMapping("/v1/users")
   @PreAuthorize("hasRole('user')")
-  public ResponseTemplateDto<UserResponse> findByCallerEmail(
-      KeycloakAuthentication authentication) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+  public ResponseTemplateDto<UserResponse> findCaller(KeycloakAuthentication authentication) {
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<UserResponse>builder()
-        .data(userService.findByEmail(callerEmail))
+        .data(userService.findCaller(callerId))
         .build();
   }
 
@@ -206,8 +205,8 @@ public class UserController {
       KeycloakAuthentication authentication,
       @PathVariable Long id,
       @Valid @RequestBody UserPutRequest userPutRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    userService.update(callerEmail, id, userPutRequest);
+    Long callerId = authentication.getUserId();
+    userService.update(callerId, id, userPutRequest);
     return ResponseTemplateDto.<Void>builder().message(USER_UPDATED_SUCCESSFULLY).build();
   }
 
@@ -223,8 +222,8 @@ public class UserController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> remove(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    userService.remove(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    userService.remove(callerId, id);
     return ResponseTemplateDto.<Void>builder().message(USER_REMOVED_SUCCESSFULLY).build();
   }
 
@@ -247,10 +246,10 @@ public class UserController {
       @RequestParam(defaultValue = "") String queryParam,
       @RequestParam(defaultValue = "0") int pageNumber,
       @RequestParam(defaultValue = "50") int pageSize) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     Pageable pageable = PageRequest.of(pageNumber, pageSize);
     return ResponseTemplateDto.<List<UserResponse>>builder()
-        .data(userService.searchUserByNameAndEmail(callerEmail, queryParam, pageable))
+        .data(userService.searchUserByNameAndEmail(callerId, queryParam, pageable))
         .build();
   }
 }

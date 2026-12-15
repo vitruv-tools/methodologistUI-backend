@@ -30,27 +30,25 @@ import tools.vitruv.methodologist.vsum.service.VsumVersionService;
 @ExtendWith(MockitoExtension.class)
 class VsumBuildControllerTest {
 
-  private static final String EMAIL = "test@example.com";
+  private static final Long CALLER_ID = 1L;
 
   @InjectMocks VsumBuildController controller;
   @Mock VsumBuildService vsumBuildService;
   @Mock VsumDeploymentBundleService vsumDeploymentBundleService;
   @Mock VsumVersionService vsumVersionService;
   @Mock KeycloakAuthentication authentication;
-  @Mock KeycloakAuthentication.ParsedToken parsedToken;
 
   private VsumBuildResponse build;
 
   @BeforeEach
   void setUp() {
-    when(authentication.getParsedToken()).thenReturn(parsedToken);
-    when(parsedToken.getEmail()).thenReturn(EMAIL);
+    when(authentication.getUserId()).thenReturn(CALLER_ID);
     build = VsumBuildResponse.builder().id(42L).vsumId(7L).status(VsumBuildStatus.QUEUED).build();
   }
 
   @Test
   void requestBuild_returnsAccepted_whenANewBuildWasStarted() {
-    when(vsumBuildService.requestBuild(EMAIL, 7L, false))
+    when(vsumBuildService.requestBuild(CALLER_ID, 7L, false))
         .thenReturn(new VsumBuildService.BuildRequest(build, true));
 
     ResponseEntity<ResponseTemplateDto<VsumBuildResponse>> response =
@@ -64,7 +62,7 @@ class VsumBuildControllerTest {
   @Test
   void requestBuild_returnsOk_whenAnExistingBuildWasReused() {
     build.setStatus(VsumBuildStatus.SUCCEEDED);
-    when(vsumBuildService.requestBuild(EMAIL, 7L, true))
+    when(vsumBuildService.requestBuild(CALLER_ID, 7L, true))
         .thenReturn(new VsumBuildService.BuildRequest(build, false));
 
     ResponseEntity<ResponseTemplateDto<VsumBuildResponse>> response =
@@ -76,7 +74,7 @@ class VsumBuildControllerTest {
 
   @Test
   void findAll_pagesThroughTheBuildService() {
-    when(vsumBuildService.findAll(EMAIL, 7L, PageRequest.of(1, 5))).thenReturn(List.of(build));
+    when(vsumBuildService.findAll(CALLER_ID, 7L, PageRequest.of(1, 5))).thenReturn(List.of(build));
 
     ResponseTemplateDto<List<VsumBuildResponse>> response =
         controller.findAll(authentication, 7L, 1, 5);
@@ -86,7 +84,7 @@ class VsumBuildControllerTest {
 
   @Test
   void findById_returnsTheBuild() {
-    when(vsumBuildService.findBuild(EMAIL, 7L, 42L)).thenReturn(build);
+    when(vsumBuildService.findBuild(CALLER_ID, 7L, 42L)).thenReturn(build);
 
     assertThat(controller.findById(authentication, 7L, 42L).getData()).isSameAs(build);
   }
@@ -94,7 +92,7 @@ class VsumBuildControllerTest {
   @Test
   void downloadArtifact_returnsTheJarAsAttachment() {
     byte[] jar = "JAR".getBytes(StandardCharsets.UTF_8);
-    when(vsumBuildService.getArtifact(EMAIL, 7L, 42L)).thenReturn(jar);
+    when(vsumBuildService.getArtifact(CALLER_ID, 7L, 42L)).thenReturn(jar);
 
     ResponseEntity<byte[]> response = controller.downloadArtifact(authentication, 7L, 42L);
 
@@ -107,7 +105,7 @@ class VsumBuildControllerTest {
   @Test
   void downloadProject_returnsTheGeneratedProjectAsZip() {
     byte[] zip = "ZIP".getBytes(StandardCharsets.UTF_8);
-    when(vsumBuildService.generateProject(EMAIL, 7L)).thenReturn(zip);
+    when(vsumBuildService.generateProject(CALLER_ID, 7L)).thenReturn(zip);
 
     ResponseEntity<byte[]> response = controller.downloadProject(authentication, 7L);
 
@@ -122,7 +120,7 @@ class VsumBuildControllerTest {
   void downloadBundle_packagesTheArtifactAsDeploymentBundle() {
     byte[] jar = "JAR".getBytes(StandardCharsets.UTF_8);
     byte[] zip = "ZIP".getBytes(StandardCharsets.UTF_8);
-    when(vsumBuildService.getArtifact(EMAIL, 7L, 42L)).thenReturn(jar);
+    when(vsumBuildService.getArtifact(CALLER_ID, 7L, 42L)).thenReturn(jar);
     when(vsumDeploymentBundleService.createDeploymentBundle(jar)).thenReturn(zip);
 
     ResponseEntity<byte[]> response = controller.downloadBundle(authentication, 7L, 42L);
@@ -135,7 +133,7 @@ class VsumBuildControllerTest {
 
   @Test
   void publish_returnsAcceptedWithTheBuildOfTheSnapshot() {
-    when(vsumVersionService.publish(EMAIL, 7L)).thenReturn(build);
+    when(vsumVersionService.publish(CALLER_ID, 7L)).thenReturn(build);
 
     ResponseEntity<ResponseTemplateDto<VsumBuildResponse>> response =
         controller.publish(authentication, 7L);
@@ -148,7 +146,7 @@ class VsumBuildControllerTest {
   @Test
   void findLatestVersion_returnsTheVersion() {
     VsumVersionResponse version = VsumVersionResponse.builder().number(2).buildId(42L).build();
-    when(vsumVersionService.findLatest(EMAIL, 7L)).thenReturn(version);
+    when(vsumVersionService.findLatest(CALLER_ID, 7L)).thenReturn(version);
 
     assertThat(controller.findLatestVersion(authentication, 7L).getData()).isSameAs(version);
   }
@@ -156,7 +154,7 @@ class VsumBuildControllerTest {
   @Test
   void findLatestVersionContent_returnsTheContent() {
     VsumVersionContentResponse content = VsumVersionContentResponse.builder().number(2).build();
-    when(vsumVersionService.findLatestContent(EMAIL, 7L)).thenReturn(content);
+    when(vsumVersionService.findLatestContent(CALLER_ID, 7L)).thenReturn(content);
 
     assertThat(controller.findLatestVersionContent(authentication, 7L).getData()).isSameAs(content);
   }

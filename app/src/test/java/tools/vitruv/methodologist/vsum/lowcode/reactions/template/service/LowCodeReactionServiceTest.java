@@ -122,7 +122,7 @@ class LowCodeReactionServiceTest {
     FileStorage file = new FileStorage();
     file.setId(42L);
     when(fileStorageService.storeFile(
-            eq("u@ex.com"),
+            eq(7L),
             any(byte[].class),
             eq("create_corresponding_root_on_insert_root.reactions"),
             eq("text/plain"),
@@ -130,12 +130,12 @@ class LowCodeReactionServiceTest {
         .thenReturn(stored);
     when(fileStorageService.getFile(42L)).thenReturn(file);
 
-    FileStorage result = service.generateAndSaveReaction("u@ex.com", request, null);
+    FileStorage result = service.generateAndSaveReaction(7L, request, null);
 
     assertThat(result).isSameAs(file);
     verify(fileStorageService)
         .storeFile(
-            eq("u@ex.com"),
+            eq(7L),
             any(byte[].class),
             eq("create_corresponding_root_on_insert_root.reactions"),
             eq("text/plain"),
@@ -151,16 +151,15 @@ class LowCodeReactionServiceTest {
     existing.setContentType("text/plain");
     FileStorageResponse updated = FileStorageResponse.builder().id(13L).build();
     when(fileStorageService.updateFile(
-            eq("u@ex.com"), eq(13L), any(byte[].class), eq("existing.reactions"), eq("text/plain")))
+            eq(7L), eq(13L), any(byte[].class), eq("existing.reactions"), eq("text/plain")))
         .thenReturn(updated);
     when(fileStorageService.getFile(13L)).thenReturn(existing);
 
-    FileStorage result = service.generateAndSaveReaction("u@ex.com", request, existing);
+    FileStorage result = service.generateAndSaveReaction(7L, request, existing);
 
     assertThat(result).isSameAs(existing);
     verify(fileStorageService)
-        .updateFile(
-            eq("u@ex.com"), eq(13L), any(byte[].class), eq("existing.reactions"), eq("text/plain"));
+        .updateFile(eq(7L), eq(13L), any(byte[].class), eq("existing.reactions"), eq("text/plain"));
   }
 
   private CreateCorrespondingRootOnInsertRootRequest createCorrespondingRootRequest() {

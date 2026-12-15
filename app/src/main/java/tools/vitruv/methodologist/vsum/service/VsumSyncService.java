@@ -240,7 +240,7 @@ public class VsumSyncService {
         updateMetaModelRelations(vsum, user, relationSyncPlan.toUpdate(), reactionFileAccess));
 
     fineGranularMetaModelRelationService.update(
-        user.getEmail(), requestToRelation, vsumHistorySaveSupplier, reactionFileAccess);
+        user.getId(), requestToRelation, vsumHistorySaveSupplier, reactionFileAccess);
   }
 
   /**
@@ -580,7 +580,7 @@ public class VsumSyncService {
                 request -> toAddPairs.contains(request.getSourceId() + ":" + request.getTargetId()))
             .toList();
     Map<MetaModelRelationRequest, MetaModelRelation> created =
-        metaModelRelationService.create(user.getEmail(), vsum, creations, reactionFileAccess);
+        metaModelRelationService.create(user.getId(), vsum, creations, reactionFileAccess);
     return created == null ? Map.of() : created;
   }
 
@@ -594,7 +594,7 @@ public class VsumSyncService {
       return Map.of();
     }
     Map<MetaModelRelationRequest, MetaModelRelation> updated =
-        metaModelRelationService.update(user.getEmail(), vsum, toUpdate, reactionFileAccess);
+        metaModelRelationService.update(user.getId(), vsum, toUpdate, reactionFileAccess);
     return updated == null ? Map.of() : updated;
   }
 
