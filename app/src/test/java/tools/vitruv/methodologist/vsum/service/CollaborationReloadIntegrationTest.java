@@ -32,6 +32,7 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration;
 import org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
@@ -48,6 +49,7 @@ import tools.vitruv.methodologist.apihandler.CollaborationServiceApiHandler;
 import tools.vitruv.methodologist.apihandler.KeycloakApiHandler;
 import tools.vitruv.methodologist.config.CollaborationReloadConfig;
 import tools.vitruv.methodologist.exception.OwnerRequiredException;
+import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.service.SmtpMailService;
 import tools.vitruv.methodologist.user.mapper.UserMapper;
 import tools.vitruv.methodologist.user.model.User;
@@ -166,6 +168,7 @@ class CollaborationReloadIntegrationTest {
   @Autowired private UserService userService;
   @Autowired private RecordingExecutor notifications;
   @Autowired private PlatformTransactionManager transactionManager;
+  @Autowired private ApplicationEventPublisher applicationEventPublisher;
 
   @MockitoBean private VsumMapper vsumMapper;
   @MockitoBean private VsumRepository vsumRepository;
@@ -451,6 +454,30 @@ class CollaborationReloadIntegrationTest {
     assertNoReloadSent();
   }
 
+  @Test
+  void publishStatusChange_sendsOnePublishStatusNotification_onlyAfterTheCommit()
+      throws InterruptedException {
+    transaction.executeWithoutResult(
+        status -> {
+          applicationEventPublisher.publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
+          assertThat(notifications.scheduled()).isZero();
+        });
+
+    assertOneNotificationSent("publish-status");
+  }
+
+  @Test
+  void publishStatusChange_sendsNoNotification_whenTheTransactionRollsBack()
+      throws InterruptedException {
+    transaction.executeWithoutResult(
+        status -> {
+          applicationEventPublisher.publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
+          status.setRollbackOnly();
+        });
+
+    assertNoReloadSent();
+  }
+
   /** Runs the scheduled notifications and checks that exactly one reload request was sent. */
   private void assertOneReloadSent() throws InterruptedException {
     assertOneNotificationSent("reload");
@@ -458,7 +485,8 @@ class CollaborationReloadIntegrationTest {
 
   /**
    * Runs the scheduled notifications and checks that exactly one notification of the given kind
-   * ({@code reload}, {@code close} or {@code check-access}) was sent for the VSUM.
+   * ({@code reload}, {@code close}, {@code check-access} or {@code publish-status}) was sent for
+   * the VSUM.
    */
   private void assertOneNotificationSent(String kind) throws InterruptedException {
     assertOneRequestSent("/internal/projects/" + VSUM_ID + "/" + kind);

@@ -16,13 +16,16 @@ import tools.vitruv.methodologist.ResponseTemplateDto;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMemberAccessResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.VsumPublishStatusResponse;
 import tools.vitruv.methodologist.vsum.service.VsumService;
+import tools.vitruv.methodologist.vsum.service.VsumVersionService;
 
 /**
  * Internal REST endpoints for the collaboration server, which loads projects and writes the changes
  * of their users back, also when no user is connected anymore. It also lists a project's members
  * when it checks its open connections again, after the backend told it that access to the project
- * was taken away.
+ * was taken away, and reads a project's publish status after the backend told it that a publish
+ * started or ended.
  *
  * <p>Only the collaboration server's service account (realm role {@code collaboration-service}) may
  * call them, and it may do so for any project, without a membership check. User tokens get 403.
@@ -33,14 +36,17 @@ import tools.vitruv.methodologist.vsum.service.VsumService;
 public class InternalVsumController {
 
   private final VsumService vsumService;
+  private final VsumVersionService vsumVersionService;
 
   /**
    * Constructs a new internal VSUM controller.
    *
    * @param vsumService the service component for VSUM operations
+   * @param vsumVersionService the service component for published versions
    */
-  public InternalVsumController(VsumService vsumService) {
+  public InternalVsumController(VsumService vsumService, VsumVersionService vsumVersionService) {
     this.vsumService = vsumService;
+    this.vsumVersionService = vsumVersionService;
   }
 
   /**
@@ -73,6 +79,21 @@ public class InternalVsumController {
   public ResponseTemplateDto<List<VsumMemberAccessResponse>> findMembers(@PathVariable Long id) {
     return ResponseTemplateDto.<List<VsumMemberAccessResponse>>builder()
         .data(vsumService.findMembersForService(id))
+        .build();
+  }
+
+  /**
+   * Tells whether a publish of any VSUM is running, who started it, and which version is the
+   * newest. Answers {@code 404} if the VSUM is missing or in the trash.
+   *
+   * @param id the identifier of the VSUM
+   * @return a {@link ResponseTemplateDto} wrapping the {@link VsumPublishStatusResponse}
+   */
+  @GetMapping("/v1/vsums/{id}/publish-status")
+  @PreAuthorize("hasRole('collaboration-service')")
+  public ResponseTemplateDto<VsumPublishStatusResponse> findPublishStatus(@PathVariable Long id) {
+    return ResponseTemplateDto.<VsumPublishStatusResponse>builder()
+        .data(vsumVersionService.findPublishStatusForService(id))
         .build();
   }
 
