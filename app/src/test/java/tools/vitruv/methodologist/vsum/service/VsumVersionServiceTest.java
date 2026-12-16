@@ -227,7 +227,7 @@ class VsumVersionServiceTest {
 
   @Test
   void publish_announcesThatThePublishStarted() {
-    service.publish(EMAIL, VSUM_ID);
+    service.publish(CALLER_ID, VSUM_ID);
 
     verify(applicationEventPublisher).publishEvent(new VsumPublishStatusChangedEvent(VSUM_ID));
   }
