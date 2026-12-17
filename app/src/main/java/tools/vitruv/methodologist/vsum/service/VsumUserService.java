@@ -1,6 +1,7 @@
 package tools.vitruv.methodologist.vsum.service;
 
 import static tools.vitruv.methodologist.messages.Error.MEMBER_IN_VSUM_NOT_FOUND_ERROR;
+import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCESS;
 import static tools.vitruv.methodologist.messages.Error.USER_EMAIL_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Error.USER_ID_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Error.VSUM_ID_NOT_FOUND_ERROR;
@@ -10,6 +11,8 @@ import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.vitruv.methodologist.exception.DuplicateVsumMembershipException;
@@ -18,6 +21,8 @@ import tools.vitruv.methodologist.exception.OwnerCannotAddSelfAsMemberException;
 import tools.vitruv.methodologist.exception.OwnerRequiredException;
 import tools.vitruv.methodologist.exception.OwnerRoleRemovalException;
 import tools.vitruv.methodologist.exception.UserAlreadyExistInVsumWithSameRoleException;
+import tools.vitruv.methodologist.general.event.VsumAccessChangedEvent;
+import tools.vitruv.methodologist.log.AuditLog;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
 import tools.vitruv.methodologist.vsum.VsumRole;
@@ -42,6 +47,7 @@ public class VsumUserService {
   VsumUserRepository vsumUserRepository;
   UserRepository userRepository;
   VsumUserMapper vsumUserMapper;
+  ApplicationEventPublisher applicationEventPublisher;
 
   /**
    * Creates a new VSUM user relationship with the specified parameters. Throws an exception if the
@@ -64,6 +70,8 @@ public class VsumUserService {
 
     VsumUser vsumUser = VsumUser.builder().role(role).user(user).vsum(vsum).build();
     vsumUserRepository.save(vsumUser);
+    AuditLog.afterCommit(
+        () -> log.info("Added user {} to VSUM {} as {}", user.getId(), vsum.getId(), role));
 
     return vsumUser;
   }
@@ -78,28 +86,31 @@ public class VsumUserService {
   }
 
   /**
-   * Retrieves all members associated with the specified VSUM. Throws {@link OwnerRequiredException}
-   * if the caller is the owner of the VSUM.
+   * Retrieves all users who have access to the specified VSUM, including the owner. Only callers
+   * with the {@link VsumRole#OWNER} or {@link VsumRole#MEMBER} role in the VSUM may list them.
    *
-   * @param callerEmail the email of the requesting user
-   * @return a list of {@link VsumUserResponse} DTOs representing VSUM members
-   * @throws NotFoundException if the caller's email is not found
-   * @throws OwnerRequiredException if the caller is the owner of the VSUM
+   * @param callerId the ID of the requesting user
+   * @param vsumId the ID of the VSUM
+   * @return a list of {@link VsumUserResponse} DTOs representing the users of the VSUM
+   * @throws NotFoundException if the caller is not found
+   * @throws AccessDeniedException if the caller is a viewer or not part of the VSUM
    */
   @Transactional(readOnly = true)
-  public List<VsumUserResponse> findAllMemberByVsum(String callerEmail, Long vsumId) {
+  public List<VsumUserResponse> findAllMemberByVsum(Long callerId, Long vsumId) {
     var user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new NotFoundException(USER_EMAIL_NOT_FOUND_ERROR));
     var vsumUsers = vsumUserRepository.findAllByVsum_Id(vsumId);
 
-    if (!vsumUsers.stream()
-        .filter(vsumUser -> vsumUser.getRole().equals(VsumRole.OWNER))
-        .map(VsumUser::getUser)
-        .toList()
-        .contains(user)) {
-      throw new OwnerRequiredException();
+    boolean canSeeMembers =
+        vsumUsers.stream()
+            .filter(vsumUser -> user.equals(vsumUser.getUser()))
+            .anyMatch(
+                vsumUser ->
+                    vsumUser.getRole() == VsumRole.OWNER || vsumUser.getRole() == VsumRole.MEMBER);
+    if (!canSeeMembers) {
+      throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
     }
     return vsumUsers.stream().map(vsumUserMapper::toVsumUserResponse).toList();
   }
@@ -109,7 +120,7 @@ public class VsumUserService {
    * Throws an exception if the caller is not the owner, if the owner tries to add themselves, or if
    * the user is already a member.
    *
-   * @param callerEmail the email of the user requesting to add a member
+   * @param callerId the ID of the user requesting to add a member
    * @param vsumUserPostRequest the request containing VSUM and user details
    * @return the created VSUM user relationship
    * @throws NotFoundException if the VSUM or user is not found
@@ -119,7 +130,7 @@ public class VsumUserService {
    *     already a member of the VSUM
    */
   @Transactional
-  public VsumUser addMember(String callerEmail, VsumUserPostRequest vsumUserPostRequest) {
+  public VsumUser addMember(Long callerId, VsumUserPostRequest vsumUserPostRequest) {
     Vsum vsum =
         vsumRepository
             .findByIdAndRemovedAtIsNull(vsumUserPostRequest.getVsumId())
@@ -127,7 +138,7 @@ public class VsumUserService {
 
     VsumUser callerMembership =
         vsumUserRepository
-            .findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, callerEmail)
+            .findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, callerId)
             .orElseThrow(OwnerRequiredException::new);
     if (callerMembership.getRole() != VsumRole.OWNER) {
       throw new OwnerRequiredException();
@@ -153,16 +164,17 @@ public class VsumUserService {
   /**
    * Removes a member from the specified VSUM. Only the owner of the VSUM can perform this
    * operation. Throws an exception if the caller is not the owner or if attempting to remove the
-   * owner.
+   * owner. Publishes a {@link VsumAccessChangedEvent}, so the collaboration server disconnects the
+   * removed user once the removal is committed.
    *
-   * @param callerEmail the email of the user requesting the deletion
+   * @param callerId the ID of the user requesting the deletion
    * @param id the ID of the VSUM user relationship to delete
    * @throws NotFoundException if the member to be removed is not found
    * @throws OwnerRequiredException if the caller is not the owner of the VSUM
    * @throws IllegalArgumentException if attempting to remove the owner role
    */
   @Transactional
-  public void deleteMember(String callerEmail, Long id) {
+  public void deleteMember(Long callerId, Long id) {
     VsumUser vsumUser =
         vsumUserRepository
             .findById(id)
@@ -170,7 +182,7 @@ public class VsumUserService {
 
     VsumUser callerMembership =
         vsumUserRepository
-            .findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsumUser.getVsum(), callerEmail)
+            .findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsumUser.getVsum(), callerId)
             .orElseThrow(OwnerRequiredException::new);
     if (callerMembership.getRole() != VsumRole.OWNER) {
       throw new OwnerRequiredException();
@@ -181,5 +193,29 @@ public class VsumUserService {
     }
 
     vsumUserRepository.delete(vsumUser);
+    Long userId = vsumUser.getUser().getId();
+    // Only the id of the lazy VSUM: loading it would load its members, and the cascade of that
+    // collection would store the deleted membership again on flush.
+    Long vsumId = vsumUser.getVsum().getId();
+    applicationEventPublisher.publishEvent(new VsumAccessChangedEvent(vsumId));
+    AuditLog.afterCommit(() -> log.info("Removed user {} from VSUM {}", userId, vsumId));
+  }
+
+  /**
+   * Checks whether the user with the given ID is an active member of the given VSUM, in any role.
+   *
+   * @param vsumId the ID of the VSUM
+   * @param userId the ID of the user
+   * @return {@code true} if both the user and the VSUM exist and are not removed and the user is a
+   *     member; {@code false} otherwise, including for {@code null} arguments
+   */
+  @Transactional(readOnly = true)
+  public boolean isMember(Long vsumId, Long userId) {
+    if (vsumId == null || userId == null) {
+      return false;
+    }
+    return vsumUserRepository
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, userId)
+        .isPresent();
   }
 }

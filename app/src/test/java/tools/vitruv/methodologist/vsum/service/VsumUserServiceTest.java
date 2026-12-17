@@ -6,6 +6,7 @@ import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -13,17 +14,22 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.security.access.AccessDeniedException;
 import tools.vitruv.methodologist.exception.DuplicateVsumMembershipException;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.OwnerCannotAddSelfAsMemberException;
 import tools.vitruv.methodologist.exception.OwnerRequiredException;
 import tools.vitruv.methodologist.exception.OwnerRoleRemovalException;
 import tools.vitruv.methodologist.exception.UserAlreadyExistInVsumWithSameRoleException;
+import tools.vitruv.methodologist.general.event.VsumAccessChangedEvent;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
 import tools.vitruv.methodologist.vsum.VsumRole;
@@ -42,6 +48,7 @@ class VsumUserServiceTest {
   @Mock private UserRepository userRepository;
   @Mock private VsumUserMapper vsumUserMapper;
   @Mock private VsumRepository vsumRepository;
+  @Mock private ApplicationEventPublisher applicationEventPublisher;
 
   @InjectMocks private VsumUserService service;
 
@@ -95,10 +102,8 @@ class VsumUserServiceTest {
 
   @Test
   void findAllMemberByVsum_returnsMembers_whenCallerIsOwner() {
-    String caller = "owner@x.test";
     User owner = new User();
     owner.setId(100L);
-    owner.setEmail(caller);
     owner.setFirstName("owner");
     owner.setLastName("dummy");
 
@@ -108,8 +113,8 @@ class VsumUserServiceTest {
     member.setFirstName("mem");
     member.setLastName("dummy");
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(caller))
-        .thenReturn(Optional.of(owner));
+    Long caller = 100L;
+    when(userRepository.findByIdAndRemovedAtIsNull(caller)).thenReturn(Optional.of(owner));
 
     VsumUser memberMembership =
         VsumUser.builder().id(2L).vsum(vsum).user(member).role(VsumRole.MEMBER).build();
@@ -139,33 +144,105 @@ class VsumUserServiceTest {
   }
 
   @Test
-  void findAllMemberByVsum_throwsOwnerRequired_whenCallerNotOwner() {
-    String caller = "member@x.test";
-    User mem = new User();
-    mem.setId(200L);
-    mem.setEmail(caller);
+  void findAllMemberByVsum_returnsAllUsersIncludingOwner_whenCallerIsMember() {
+    Long caller = 200L;
+    User mem = newUser(caller, "member@x.test");
 
     VsumUser ownerMembership =
-        VsumUser.builder().id(1L).vsum(vsum).user(new User()).role(VsumRole.OWNER).build();
+        VsumUser.builder()
+            .id(1L)
+            .vsum(vsum)
+            .user(newUser(100L, "owner@x.test"))
+            .role(VsumRole.OWNER)
+            .build();
     VsumUser memberMembership =
         VsumUser.builder().id(2L).vsum(vsum).user(mem).role(VsumRole.MEMBER).build();
+    VsumUser viewerMembership =
+        VsumUser.builder()
+            .id(3L)
+            .vsum(vsum)
+            .user(newUser(300L, "viewer@x.test"))
+            .role(VsumRole.VIEWER)
+            .build();
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(caller))
-        .thenReturn(Optional.of(mem));
+    when(userRepository.findByIdAndRemovedAtIsNull(caller)).thenReturn(Optional.of(mem));
+    when(vsumUserRepository.findAllByVsum_Id(vsum.getId()))
+        .thenReturn(List.of(ownerMembership, memberMembership, viewerMembership));
+    when(vsumUserMapper.toVsumUserResponse(any()))
+        .thenAnswer(
+            inv -> {
+              VsumUser u = inv.getArgument(0);
+              return VsumUserResponse.builder().id(u.getId()).roleEn(u.getRole().getName()).build();
+            });
+
+    var out = service.findAllMemberByVsum(caller, vsum.getId());
+
+    assertThat(out)
+        .extracting(VsumUserResponse::getRoleEn)
+        .containsExactly("Owner", "Member", "Viewer");
+  }
+
+  @Test
+  void findAllMemberByVsum_throwsAccessDenied_whenCallerIsViewer() {
+    Long caller = 300L;
+    User viewer = newUser(caller, "viewer@x.test");
+
+    VsumUser ownerMembership =
+        VsumUser.builder()
+            .id(1L)
+            .vsum(vsum)
+            .user(newUser(100L, "owner@x.test"))
+            .role(VsumRole.OWNER)
+            .build();
+    VsumUser viewerMembership =
+        VsumUser.builder().id(3L).vsum(vsum).user(viewer).role(VsumRole.VIEWER).build();
+
+    when(userRepository.findByIdAndRemovedAtIsNull(caller)).thenReturn(Optional.of(viewer));
+    when(vsumUserRepository.findAllByVsum_Id(vsum.getId()))
+        .thenReturn(List.of(ownerMembership, viewerMembership));
+
+    Long vsumId = vsum.getId();
+
+    assertThatThrownBy(() -> service.findAllMemberByVsum(caller, vsumId))
+        .isInstanceOf(AccessDeniedException.class);
+    verify(vsumUserMapper, never()).toVsumUserResponse(any());
+  }
+
+  @Test
+  void findAllMemberByVsum_throwsAccessDenied_whenCallerNotPartOfVsum() {
+    Long caller = 400L;
+    User outsider = newUser(caller, "outsider@x.test");
+
+    VsumUser ownerMembership =
+        VsumUser.builder()
+            .id(1L)
+            .vsum(vsum)
+            .user(newUser(100L, "owner@x.test"))
+            .role(VsumRole.OWNER)
+            .build();
+    VsumUser memberMembership =
+        VsumUser.builder()
+            .id(2L)
+            .vsum(vsum)
+            .user(newUser(200L, "member@x.test"))
+            .role(VsumRole.MEMBER)
+            .build();
+
+    when(userRepository.findByIdAndRemovedAtIsNull(caller)).thenReturn(Optional.of(outsider));
     when(vsumUserRepository.findAllByVsum_Id(vsum.getId()))
         .thenReturn(List.of(ownerMembership, memberMembership));
 
     Long vsumId = vsum.getId();
 
     assertThatThrownBy(() -> service.findAllMemberByVsum(caller, vsumId))
-        .isInstanceOf(OwnerRequiredException.class);
+        .isInstanceOf(AccessDeniedException.class);
+    verify(vsumUserMapper, never()).toVsumUserResponse(any());
   }
 
   @Test
   void findAllMemberByVsum_throwsNotFound_whenCallerEmailMissing() {
-    String caller = "ghost@x.test";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(caller))
-        .thenReturn(Optional.empty());
+    Long caller = 999L;
+    when(userRepository.findByIdAndRemovedAtIsNull(caller)).thenReturn(Optional.empty());
 
     Long vsumId = vsum.getId();
 
@@ -175,10 +252,8 @@ class VsumUserServiceTest {
 
   @Test
   void addMember_createsMember_whenCallerIsOwner_andCandidateNotMember() {
-    String caller = "owner@x.test";
     User owner = new User();
     owner.setId(100L);
-    owner.setEmail(caller);
 
     User candidate = new User();
     candidate.setId(10L);
@@ -187,7 +262,8 @@ class VsumUserServiceTest {
     VsumUser callerMembership =
         VsumUser.builder().id(1L).vsum(vsum).user(owner).role(VsumRole.OWNER).build();
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    Long caller = 100L;
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.of(callerMembership));
     when(userRepository.findByIdAndRemovedAtIsNull(candidate.getId()))
         .thenReturn(Optional.of(candidate));
@@ -209,7 +285,7 @@ class VsumUserServiceTest {
 
   @Test
   void addMember_throwsNotFound_whenVsumMissing() {
-    String caller = "owner@x.test";
+    Long caller = 999L;
 
     when(vsumRepository.findByIdAndRemovedAtIsNull(999L)).thenReturn(Optional.empty());
     VsumUserPostRequest req = VsumUserPostRequest.builder().vsumId(999L).userId(10L).build();
@@ -219,10 +295,10 @@ class VsumUserServiceTest {
 
   @Test
   void addMember_throwsOwnerRequired_whenCallerNotMemberOrOwner() {
-    String caller = "stranger@x.test";
+    Long caller = 999L;
 
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.empty());
     VsumUserPostRequest req =
         VsumUserPostRequest.builder().vsumId(vsum.getId()).userId(10L).build();
@@ -233,15 +309,14 @@ class VsumUserServiceTest {
 
   @Test
   void addMember_throwsOwnerRequired_whenCallerIsMemberNotOwner() {
-    String caller = "member@x.test";
+    Long caller = 2L;
     User mem = new User();
     mem.setId(2L);
-    mem.setEmail(caller);
 
     VsumUser callerMembership =
         VsumUser.builder().id(1L).vsum(vsum).user(mem).role(VsumRole.MEMBER).build();
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.of(callerMembership));
 
     VsumUserPostRequest req =
@@ -252,16 +327,15 @@ class VsumUserServiceTest {
 
   @Test
   void addMember_throwsNotFound_whenCandidateMissing() {
-    String caller = "owner@x.test";
+    Long caller = 100L;
     User owner = new User();
     owner.setId(100L);
-    owner.setEmail(caller);
 
     VsumUser callerMembership =
         VsumUser.builder().id(1L).vsum(vsum).user(owner).role(VsumRole.OWNER).build();
 
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.of(callerMembership));
     when(userRepository.findByIdAndRemovedAtIsNull(10L)).thenReturn(Optional.empty());
     VsumUserPostRequest req =
@@ -272,15 +346,14 @@ class VsumUserServiceTest {
 
   @Test
   void addMember_throwsSelfAdd_whenOwnerTriesToAddThemselves() {
-    String caller = "owner@x.test";
+    Long caller = 100L;
     User owner = new User();
     owner.setId(100L);
-    owner.setEmail(caller);
 
     VsumUser callerMembership =
         VsumUser.builder().id(1L).vsum(vsum).user(owner).role(VsumRole.OWNER).build();
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.of(callerMembership));
     when(userRepository.findByIdAndRemovedAtIsNull(100L)).thenReturn(Optional.of(owner));
     VsumUserPostRequest req =
@@ -292,10 +365,8 @@ class VsumUserServiceTest {
 
   @Test
   void addMember_throwsAlreadyMember_whenCandidateAlreadyMemberAnyRole() {
-    String caller = "owner@x.test";
     User owner = new User();
     owner.setId(1L);
-    owner.setEmail(caller);
     User candidate = new User();
     candidate.setId(10L);
 
@@ -303,7 +374,8 @@ class VsumUserServiceTest {
         VsumUser.builder().id(99L).vsum(vsum).user(owner).role(VsumRole.OWNER).build();
 
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsum.getId())).thenReturn(Optional.of(vsum));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    Long caller = 1L;
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.of(callerMembership));
     when(userRepository.findByIdAndRemovedAtIsNull(candidate.getId()))
         .thenReturn(Optional.of(candidate));
@@ -320,10 +392,8 @@ class VsumUserServiceTest {
 
   @Test
   void deleteMember_deletes_whenCallerIsOwner_andTargetIsMember() {
-    String caller = "owner@x.test";
     User owner = new User();
     owner.setId(1L);
-    owner.setEmail(caller);
     User member = new User();
     member.setId(10L);
 
@@ -333,7 +403,8 @@ class VsumUserServiceTest {
         VsumUser.builder().id(99L).vsum(vsum).user(owner).role(VsumRole.OWNER).build();
 
     when(vsumUserRepository.findById(123L)).thenReturn(Optional.of(target));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    Long caller = 1L;
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.of(callerMembership));
 
     service.deleteMember(caller, 123L);
@@ -341,20 +412,54 @@ class VsumUserServiceTest {
     verify(vsumUserRepository, times(1)).delete(target);
   }
 
+  @ParameterizedTest
+  @EnumSource(
+      value = VsumRole.class,
+      names = {"MEMBER", "VIEWER"})
+  void deleteMember_publishesOneAccessChangeOfTheVsum(VsumRole role) {
+    Long caller = 1L;
+    User owner = newUser(caller, "owner@x.test");
+    VsumUser target =
+        VsumUser.builder().id(123L).vsum(vsum).user(newUser(10L, null)).role(role).build();
+    VsumUser callerMembership =
+        VsumUser.builder().id(99L).vsum(vsum).user(owner).role(VsumRole.OWNER).build();
+    when(vsumUserRepository.findById(123L)).thenReturn(Optional.of(target));
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
+        .thenReturn(Optional.of(callerMembership));
+
+    service.deleteMember(caller, 123L);
+
+    verify(applicationEventPublisher, times(1)).publishEvent(new VsumAccessChangedEvent(1L));
+  }
+
   @Test
   void deleteMember_throwsNotFound_whenTargetMissing() {
     when(vsumUserRepository.findById(999L)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.deleteMember("owner@x.test", 999L))
-        .isInstanceOf(NotFoundException.class);
+    assertThatThrownBy(() -> service.deleteMember(1L, 999L)).isInstanceOf(NotFoundException.class);
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void deleteMember_throwsOwnerRequired_whenCallerIsNotPartOfVsum() {
+    Long caller = 999L;
+    VsumUser target =
+        VsumUser.builder().id(123L).vsum(vsum).user(new User()).role(VsumRole.MEMBER).build();
+    when(vsumUserRepository.findById(123L)).thenReturn(Optional.of(target));
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
+        .thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.deleteMember(caller, 123L))
+        .isInstanceOf(OwnerRequiredException.class);
+    verify(vsumUserRepository, never()).delete(any(VsumUser.class));
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void deleteMember_throwsOwnerRequired_whenCallerNotOwner() {
-    String caller = "member@x.test";
+    Long caller = 2L;
     User mem = new User();
     mem.setId(2L);
-    mem.setEmail(caller);
 
     VsumUser target =
         VsumUser.builder().id(123L).vsum(vsum).user(new User()).role(VsumRole.MEMBER).build();
@@ -362,20 +467,20 @@ class VsumUserServiceTest {
         VsumUser.builder().id(77L).vsum(vsum).user(mem).role(VsumRole.MEMBER).build();
 
     when(vsumUserRepository.findById(123L)).thenReturn(Optional.of(target));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.of(callerMembership));
 
     assertThatThrownBy(() -> service.deleteMember(caller, 123L))
         .isInstanceOf(OwnerRequiredException.class);
     verify(vsumUserRepository, never()).delete(any(VsumUser.class));
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void deleteMember_throwsOwnerRoleRemoval_whenTargetIsOwner() {
-    String caller = "owner@x.test";
+    Long caller = 1L;
     User owner = new User();
     owner.setId(1L);
-    owner.setEmail(caller);
 
     VsumUser targetOwner =
         VsumUser.builder().id(123L).vsum(vsum).user(owner).role(VsumRole.OWNER).build();
@@ -383,11 +488,46 @@ class VsumUserServiceTest {
         VsumUser.builder().id(99L).vsum(vsum).user(owner).role(VsumRole.OWNER).build();
 
     when(vsumUserRepository.findById(123L)).thenReturn(Optional.of(targetOwner));
-    when(vsumUserRepository.findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, caller))
+    when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, caller))
         .thenReturn(Optional.of(callerMembership));
 
     assertThatThrownBy(() -> service.deleteMember(caller, 123L))
         .isInstanceOf(OwnerRoleRemovalException.class);
     verify(vsumUserRepository, never()).delete(any(VsumUser.class));
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  private static User newUser(Long id, String email) {
+    User u = new User();
+    u.setId(id);
+    u.setEmail(email);
+    return u;
+  }
+
+  @Test
+  void isMember_returnsTrue_whenActiveMembershipExists() {
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            5L, 7L))
+        .thenReturn(Optional.of(new VsumUser()));
+
+    assertThat(service.isMember(5L, 7L)).isTrue();
+  }
+
+  @Test
+  void isMember_returnsFalse_whenNoActiveMembershipExists() {
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            5L, 8L))
+        .thenReturn(Optional.empty());
+
+    assertThat(service.isMember(5L, 8L)).isFalse();
+  }
+
+  @Test
+  void isMember_returnsFalse_withoutQuerying_forMissingArguments() {
+    assertThat(service.isMember(null, 7L)).isFalse();
+    assertThat(service.isMember(5L, null)).isFalse();
+
+    verify(vsumUserRepository, never())
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(any(), any());
   }
 }

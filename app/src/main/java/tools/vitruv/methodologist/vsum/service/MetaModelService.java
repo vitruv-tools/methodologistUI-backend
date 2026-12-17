@@ -2,35 +2,28 @@ package tools.vitruv.methodologist.vsum.service;
 
 import static tools.vitruv.methodologist.messages.Error.ECORE_FILE_ID_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Error.META_MODEL_ID_NOT_FOUND_ERROR;
-import static tools.vitruv.methodologist.messages.Error.USER_DOSE_NOT_HAVE_ACCESS;
+import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCESS;
 import static tools.vitruv.methodologist.messages.Error.USER_EMAIL_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Message.META_MODEL_CREATED_SUCCESSFULLY;
 
 import jakarta.validation.Valid;
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.AccessLevel;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.vitruv.methodologist.apihandler.SetupServiceApiHandler;
-import tools.vitruv.methodologist.apihandler.dto.response.GenModelInspectionResponse;
 import tools.vitruv.methodologist.exception.CreateMwe2FileException;
 import tools.vitruv.methodologist.exception.MetaModelUsedInVsumException;
 import tools.vitruv.methodologist.exception.MetaModelVersionAlreadyExistsException;
@@ -73,7 +66,6 @@ public class MetaModelService {
   private static final String GEN_MODEL_EXTENSION = ".genmodel";
   private static final String DEFAULT_GEN_MODEL_BASE_NAME = "model";
 
-  MetaModelService self;
   MetaModelMapper metaModelMapper;
   MetaModelRepository metaModelRepository;
   FileStorageRepository fileStorageRepository;
@@ -86,7 +78,6 @@ public class MetaModelService {
   /**
    * Constructs a new MetaModelService with all required dependencies.
    *
-   * @param self lazy-loaded self-reference for transactional method calls
    * @param metaModelMapper mapper for converting between entities and DTOs
    * @param metaModelRepository repository for metamodel persistence
    * @param fileStorageRepository repository for file storage operations
@@ -97,7 +88,6 @@ public class MetaModelService {
    * @param vsumMetaModelRepository repository for VSUM-metamodel relationships
    */
   public MetaModelService(
-      @Lazy MetaModelService self,
       MetaModelMapper metaModelMapper,
       MetaModelRepository metaModelRepository,
       FileStorageRepository fileStorageRepository,
@@ -106,7 +96,6 @@ public class MetaModelService {
       FileStorageService fileStorageService,
       SetupServiceApiHandler setupServiceApiHandler,
       VsumMetaModelRepository vsumMetaModelRepository) {
-    this.self = self;
     this.metaModelMapper = metaModelMapper;
     this.metaModelRepository = metaModelRepository;
     this.fileStorageRepository = fileStorageRepository;
@@ -120,22 +109,22 @@ public class MetaModelService {
   /**
    * Loads the user, mapped metamodel, and referenced Ecore file required to create a metamodel.
    *
-   * @param callerEmail authenticated user's email
+   * @param callerId ID of the authenticated user
    * @param req creation request
    * @return the fully prepared create context
    */
-  private CreateContext prepareCreateContext(String callerEmail, MetaModelPostRequest req) {
+  private CreateContext prepareCreateContext(Long callerId, MetaModelPostRequest req) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new NotFoundException(USER_EMAIL_NOT_FOUND_ERROR));
 
     MetaModel metaModel = metaModelMapper.toMetaModel(req);
 
     FileStorage ecoreFile =
         fileStorageRepository
-            .findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-                req.getEcoreFileId(), FileEnumType.ECORE, callerEmail)
+            .findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+                req.getEcoreFileId(), FileEnumType.ECORE, callerId)
             .orElseThrow(() -> new NotFoundException(ECORE_FILE_ID_NOT_FOUND_ERROR));
 
     return new CreateContext(user, metaModel, ecoreFile);
@@ -145,7 +134,7 @@ public class MetaModelService {
    * Rejects a library metamodel when this user already has the same name and version. A different
    * version of the same name is allowed. Cloned metamodels are not part of the check.
    *
-   * @param user the owning user
+   * @param user the owning userfindAccessibleByProject
    * @param name the metamodel name
    * @param version the metamodel version
    * @param excludedId the metamodel id to ignore when updating, or {@code null} when creating
@@ -173,17 +162,17 @@ public class MetaModelService {
    * Generates the GenModel for the given Ecore file via the setup-service and stores it as a new
    * GenModel file owned by the caller.
    *
-   * @param callerEmail authenticated user's email
+   * @param callerId ID of the authenticated user
    * @param ecoreFile the Ecore file to generate the GenModel from
    * @return the stored GenModel file
    * @throws tools.vitruv.methodologist.exception.SetupServiceException if the setup-service call
    *     fails
    */
-  private FileStorage storeGeneratedGenModel(String callerEmail, FileStorage ecoreFile) {
+  private FileStorage storeGeneratedGenModel(Long callerId, FileStorage ecoreFile) {
     byte[] genModel = setupServiceApiHandler.generateGenModelOrThrow(ecoreFile);
     FileStorageResponse storedGenModel =
         fileStorageService.storeFile(
-            callerEmail, genModel, genModelFilename(ecoreFile), null, FileEnumType.GEN_MODEL);
+            callerId, genModel, genModelFilename(ecoreFile), null, FileEnumType.GEN_MODEL);
     return fileStorageService.getFile(storedGenModel.getId());
   }
 
@@ -225,52 +214,26 @@ public class MetaModelService {
   }
 
   /**
-   * Sends the given GenModel to the setup-service {@code /api/genmodel/process} endpoint, which
-   * fixes it, and returns the processed GenModel file.
-   *
-   * @param genModelFile the GenModel file to process
-   * @return the processed GenModel file as a byte array
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the setup-service call
-   *     fails
-   */
-  public byte[] processGenModel(FileStorage genModelFile) {
-    return setupServiceApiHandler.processGenModelOrThrow(genModelFile);
-  }
-
-  /**
-   * Sends the given GenModel to the setup-service {@code /api/genmodel/inspect} endpoint and
-   * returns the inspection result (planned changes on success, or the detected problem).
-   *
-   * @param genModelFile the GenModel file to inspect
-   * @return the inspection result
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the setup-service call
-   *     fails
-   */
-  public GenModelInspectionResponse inspectGenModel(FileStorage genModelFile) {
-    return setupServiceApiHandler.inspectGenModelOrThrow(genModelFile);
-  }
-
-  /**
    * Creates a metamodel from the request.
    *
    * <p>Only the Ecore file is uploaded. The GenModel is generated from it by the setup-service
    * {@code generate} endpoint and stored as a new file, and the metamodel is then persisted and
    * built.
    *
-   * @param callerEmail authenticated user's email
+   * @param callerId ID of the authenticated user
    * @param req creation request
    * @return the creation result holding the created metamodel and the success message
    */
   @Transactional
-  public MetaModelCreationResult create(String callerEmail, MetaModelPostRequest req) {
-    CreateContext createContext = prepareCreateContext(callerEmail, req);
+  public MetaModelCreationResult create(Long callerId, MetaModelPostRequest req) {
+    CreateContext createContext = prepareCreateContext(callerId, req);
     rejectDuplicateLibraryVersion(
         createContext.user(),
         createContext.metaModel().getName(),
         createContext.metaModel().getVersion(),
         null);
 
-    FileStorage genModelFile = storeGeneratedGenModel(callerEmail, createContext.ecoreFile());
+    FileStorage genModelFile = storeGeneratedGenModel(callerId, createContext.ecoreFile());
     MetaModel metaModel = savePendingMetaModel(createContext, genModelFile);
 
     MetamodelBuildService.BuildResult result =
@@ -293,24 +256,24 @@ public class MetaModelService {
    * Retrieves a paginated list of metamodels belonging to the given user, applying optional
    * filtering criteria.
    *
-   * <p>This method constructs a {@link Specification} based on the caller's email and the provided
+   * <p>This method constructs a {@link Specification} based on the caller's ID and the provided
    * filter request, executes the query with pagination, and maps the resulting entities to {@link
    * MetaModelResponse} DTOs.
    *
-   * @param callerEmail the email of the user whose metamodels are being requested
+   * @param callerId the ID of the user whose metamodels are being requested
    * @param metaModelFilterRequest filter criteria to apply when searching for metamodels
    * @param pageable pagination information including page size and sort order
    * @return a paginated list of metamodel responses matching the user and filters
    */
   @Transactional
   public List<MetaModelResponse> findAll(
-      String callerEmail, MetaModelFilterRequest metaModelFilterRequest, Pageable pageable) {
+      Long callerId, MetaModelFilterRequest metaModelFilterRequest, Pageable pageable) {
     Specification<MetaModel> spec =
         Specification.where(
-            MetaModelSpecifications.buildSpecification(callerEmail, metaModelFilterRequest));
+            MetaModelSpecifications.buildSpecification(callerId, metaModelFilterRequest));
     List<MetaModel> metaModels = metaModelRepository.findAll(spec, pageable);
     Map<Long, List<MetaModelVsumUsageResponse>> vsumsBySourceId =
-        findVsumsUsing(metaModels, callerEmail);
+        findVsumsUsing(metaModels, callerId);
     return metaModels.stream()
         .map(
             metaModel -> {
@@ -323,18 +286,18 @@ public class MetaModelService {
 
   /**
    * Finds the VSUMs that use the given library metamodels through their clones, using the same
-   * relation as the deletion check in {@link #delete(String, Long)}, so trashed VSUMs are included.
+   * relation as the deletion check in {@link #delete(Long, Long)}, so trashed VSUMs are included.
    *
    * <p>Every using VSUM yields one entry, so the entry count always matches the deletion check.
    * Details are only exposed for VSUMs the caller is a member of; entries for other users' VSUMs
    * stay empty so their names are not disclosed.
    *
    * @param metaModels the library metamodels to look up
-   * @param callerEmail the email of the requesting user
+   * @param callerId the ID of the requesting user
    * @return the using VSUMs grouped by library metamodel ID; metamodels without usage are absent
    */
   private Map<Long, List<MetaModelVsumUsageResponse>> findVsumsUsing(
-      List<MetaModel> metaModels, String callerEmail) {
+      List<MetaModel> metaModels, Long callerId) {
     if (metaModels.isEmpty()) {
       return Map.of();
     }
@@ -345,17 +308,17 @@ public class MetaModelService {
                 vsumMetaModel -> vsumMetaModel.getMetaModel().getSource().getId(),
                 Collectors.collectingAndThen(
                     Collectors.mapping(VsumMetaModel::getVsum, Collectors.toList()),
-                    vsums -> toVsumUsageResponses(vsums, callerEmail))));
+                    vsums -> toVsumUsageResponses(vsums, callerId))));
   }
 
   private static List<MetaModelVsumUsageResponse> toVsumUsageResponses(
-      List<Vsum> vsums, String callerEmail) {
+      List<Vsum> vsums, Long callerId) {
     Map<Boolean, List<Vsum>> byAccess =
         vsums.stream()
             .collect(Collectors.toMap(Vsum::getId, vsum -> vsum, (first, duplicate) -> first))
             .values()
             .stream()
-            .collect(Collectors.partitioningBy(vsum -> isMember(vsum, callerEmail)));
+            .collect(Collectors.partitioningBy(vsum -> isMember(vsum, callerId)));
     Stream<MetaModelVsumUsageResponse> visible =
         byAccess.get(true).stream()
             .sorted(Comparator.comparing(Vsum::getName, Comparator.nullsLast(String::compareTo)))
@@ -371,9 +334,9 @@ public class MetaModelService {
     return Stream.concat(visible, hidden).toList();
   }
 
-  private static boolean isMember(Vsum vsum, String callerEmail) {
+  private static boolean isMember(Vsum vsum, Long callerId) {
     return vsum.getVsumUsers().stream()
-        .anyMatch(vsumUser -> callerEmail.equalsIgnoreCase(vsumUser.getUser().getEmail()));
+        .anyMatch(vsumUser -> callerId.equals(vsumUser.getUser().getId()));
   }
 
   /**
@@ -395,43 +358,26 @@ public class MetaModelService {
   }
 
   /**
-   * Deletes the file storage records associated with the given cloned {@link MetaModel} entities.
-   *
-   * <p>Collects all linked Ecore and GenModel files from the provided metamodels and removes them
-   * from persistent storage using {@link
-   * tools.vitruv.methodologist.general.service.FileStorageService}.
-   *
-   * @param metaModels the list of cloned {@link MetaModel} entities whose files should be deleted
-   */
-  @Transactional
-  public void deleteCloned(List<MetaModel> metaModels) {
-    metaModelRepository.deleteAll(metaModels);
-    List<FileStorage> fileStorages = new ArrayList<>();
-    fileStorages.addAll(metaModels.stream().map(MetaModel::getEcoreFile).toList());
-    fileStorages.addAll(metaModels.stream().map(MetaModel::getGenModelFile).toList());
-    fileStorageService.deleteFiles(fileStorages);
-  }
-
-  /**
    * Deletes a {@link MetaModel} owned by the specified user, along with its associated Ecore and
    * GenModel files.
    *
    * <p>If the metamodel is currently referenced by any VSUMs, deletion is prevented and a {@link
    * tools.vitruv.methodologist.exception.MetaModelUsedInVsumException} is thrown listing the
    * referencing VSUM names. VSUMs that are in the trash are marked with "(in trash)" and can be
-   * deleted permanently to unblock the deletion.
+   * deleted permanently to unblock the deletion. Copies that VSUMs removed don't block it; they are
+   * deleted with it, since they can't be restored without the library metamodel.
    *
-   * @param callerEmail the email address of the user who owns the metamodel
+   * @param callerId the ID of the user who owns the metamodel
    * @param id the unique identifier of the metamodel to delete
    * @throws NotFoundException if no metamodel exists with the given ID for the specified user
    * @throws tools.vitruv.methodologist.exception.MetaModelUsedInVsumException if the metamodel is
    *     being used in any VSUM
    */
   @Transactional
-  public void delete(String callerEmail, Long id) {
+  public void delete(Long callerId, Long id) {
     MetaModel metaModel =
         metaModelRepository
-            .findByIdAndUser_Email(id, callerEmail)
+            .findByIdAndUser_Id(id, callerId)
             .orElseThrow(() -> new NotFoundException(META_MODEL_ID_NOT_FOUND_ERROR));
 
     List<VsumMetaModel> vsums = vsumMetaModelRepository.findAllByMetaModel_Source(metaModel);
@@ -443,8 +389,28 @@ public class MetaModelService {
               .collect(Collectors.joining(", ")));
     }
 
+    deleteRemovedCopies(metaModel);
     metaModelRepository.delete(metaModel);
     fileStorageService.deleteFiles(List.of(metaModel.getEcoreFile(), metaModel.getGenModelFile()));
+  }
+
+  /** Deletes the copies of a library metamodel that VSUMs removed, with their links and files. */
+  private void deleteRemovedCopies(MetaModel libraryMetaModel) {
+    List<VsumMetaModel> removed =
+        vsumMetaModelRepository.findRemovedBySourceId(libraryMetaModel.getId());
+    if (removed.isEmpty()) {
+      return;
+    }
+    List<MetaModel> copies = removed.stream().map(VsumMetaModel::getMetaModel).toList();
+    vsumMetaModelRepository.deleteAll(removed);
+    metaModelRepository.deleteAll(copies);
+    List<FileStorage> files = new ArrayList<>();
+    copies.forEach(
+        copy -> {
+          files.add(copy.getEcoreFile());
+          files.add(copy.getGenModelFile());
+        });
+    fileStorageService.deleteFiles(files);
   }
 
   private static String describeBlockingVsum(Vsum vsum) {
@@ -459,19 +425,19 @@ public class MetaModelService {
    * source that the caller does not own, the source is forked into a private copy instead of
    * modifying the shared original.
    *
-   * @param callerEmail authenticated user's email
+   * @param callerId ID of the authenticated user
    * @param id MetaModel identifier
    * @param metaModelPutRequest requested changes (validated)
    * @throws AccessDeniedException if the caller cannot be resolved to a known user
    * @throws NotFoundException if the user or MetaModel cannot be found
    */
   @Transactional
-  public void update(String callerEmail, Long id, @Valid MetaModelPutRequest metaModelPutRequest) {
+  public void update(Long callerId, Long id, @Valid MetaModelPutRequest metaModelPutRequest) {
 
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
-            .orElseThrow(() -> new AccessDeniedException(USER_DOSE_NOT_HAVE_ACCESS));
+            .findByIdAndRemovedAtIsNull(callerId)
+            .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
 
     MetaModel metaModel =
         metaModelRepository
@@ -480,10 +446,10 @@ public class MetaModelService {
 
     if (metaModel.getSource() == null) {
       if (!isOwnedBy(metaModel, user)) {
-        throw new AccessDeniedException(USER_DOSE_NOT_HAVE_ACCESS);
+        throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
       }
 
-      FileStorage updatedEcore = resolveUpdatedEcore(callerEmail, metaModel, metaModelPutRequest);
+      FileStorage updatedEcore = resolveUpdatedEcore(callerId, metaModel, metaModelPutRequest);
       metaModelMapper.updateByMetaModelPutRequest(metaModelPutRequest, metaModel);
       if (updatedEcore != null) {
         metaModel.setEcoreFile(updatedEcore);
@@ -498,7 +464,7 @@ public class MetaModelService {
     MetaModel source = metaModel.getSource();
 
     if (isOwnedBy(source, user)) {
-      FileStorage updatedEcore = resolveUpdatedEcore(callerEmail, metaModel, metaModelPutRequest);
+      FileStorage updatedEcore = resolveUpdatedEcore(callerId, metaModel, metaModelPutRequest);
       metaModelMapper.updateByMetaModelPutRequest(metaModelPutRequest, source);
       metaModelMapper.updateByMetaModelPutRequest(metaModelPutRequest, metaModel);
       if (updatedEcore != null) {
@@ -513,8 +479,7 @@ public class MetaModelService {
       return;
     }
 
-    final FileStorage updatedEcore =
-        resolveUpdatedEcore(callerEmail, metaModel, metaModelPutRequest);
+    final FileStorage updatedEcore = resolveUpdatedEcore(callerId, metaModel, metaModelPutRequest);
     MetaModel newSource = clone(source);
     newSource.setUser(user);
     newSource.setSource(null);
@@ -544,13 +509,14 @@ public class MetaModelService {
    *
    * @param projectMetaModel the VSUM's meta model copy; must have a library source
    * @param ecore the complete new Ecore content
+   * @return {@code true} if the content changed, {@code false} if it was already the same
    * @throws tools.vitruv.methodologist.exception.SetupServiceException if the GenModel cannot be
    *     generated
    */
   @Transactional
-  public void updateProjectEcore(MetaModel projectMetaModel, byte[] ecore) {
+  public boolean updateProjectEcore(MetaModel projectMetaModel, byte[] ecore) {
     if (Arrays.equals(projectMetaModel.getEcoreFile().getData(), ecore)) {
-      return;
+      return false;
     }
 
     MetaModel libraryMetaModel = projectMetaModel.getSource();
@@ -562,6 +528,7 @@ public class MetaModelService {
     fileStorageService.overwriteStoredContent(projectMetaModel.getEcoreFile(), ecore);
     regenerateGenModels(projectMetaModel.getEcoreFile(), projectMetaModel);
     metaModelRepository.save(projectMetaModel);
+    return true;
   }
 
   /**
@@ -576,7 +543,7 @@ public class MetaModelService {
   }
 
   private FileStorage resolveUpdatedEcore(
-      String callerEmail, MetaModel metaModel, MetaModelPutRequest request) {
+      Long callerId, MetaModel metaModel, MetaModelPutRequest request) {
     Long requestedId = request.getEcoreFileId();
     FileStorage currentFile = metaModel.getEcoreFile();
     if (requestedId == null
@@ -584,8 +551,7 @@ public class MetaModelService {
       return null;
     }
     return fileStorageRepository
-        .findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            requestedId, FileEnumType.ECORE, callerEmail)
+        .findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(requestedId, FileEnumType.ECORE, callerId)
         .orElseThrow(() -> new NotFoundException(ECORE_FILE_ID_NOT_FOUND_ERROR));
   }
 
@@ -599,77 +565,10 @@ public class MetaModelService {
     return metaModel.getUser().equals(user);
   }
 
-  /**
-   * Finds all metamodels accessible by a given project.
-   *
-   * <p>This method retrieves:
-   *
-   * <ul>
-   *   <li>All metamodels associated with the project via VSUM (if vsumId is provided)
-   * </ul>
-   *
-   * <p>Duplicates are automatically removed by using a Set internally. This method is primarily
-   * used by the Language Server to determine which metamodels should be loaded for a specific
-   * editing session.
-   *
-   * @param vsumId the ID of the project/VSUM whose metamodels should be included (can be null)
-   * @return a list of unique MetaModel instances accessible by the user and/or project
-   */
-  @Transactional(readOnly = true)
-  public List<MetaModel> findAccessibleByProject(Long vsumId) {
-    log.info("findAccessibleByProject called with vsumId: {}", vsumId);
-
-    if (vsumId == null) {
-      log.warn("vsumId is null, returning empty list");
-      return List.of();
-    }
-
-    List<VsumMetaModel> vsumMetaModels = vsumMetaModelRepository.findByVsumId(vsumId);
-    log.info("Found {} VsumMetaModel entries for vsumId {}", vsumMetaModels.size(), vsumId);
-
-    Set<MetaModel> metamodels = new LinkedHashSet<>();
-
-    for (VsumMetaModel vmm : vsumMetaModels) {
-      MetaModel mm = vmm.getMetaModel();
-      log.info(
-          "Processing MetaModel id={}, name={}, hasSource={}",
-          mm.getId(),
-          mm.getName(),
-          mm.getSource() != null);
-
-      if (mm.getSource() != null) {
-        metamodels.add(mm.getSource());
-      } else {
-        metamodels.add(mm);
-      }
-    }
-
-    log.info("Returning {} metamodels", metamodels.size());
-    return new ArrayList<>(metamodels);
-  }
-
-  /**
-   * Writes all accessible metamodels to the specified directory for LSP workspace initialization.
-   *
-   * @param targetDir directory where .ecore files should be writtenyy
-   * @param vsumId project/VSUM whose metamodels should be included
-   * @throws IOException if file writing fails
-   */
-  @Transactional(readOnly = true, noRollbackFor = IOException.class)
-  public void writeMetamodelsToDirectory(File targetDir, Long vsumId) throws IOException {
-    List<MetaModel> metamodels = self.findAccessibleByProject(vsumId);
-
-    for (MetaModel mm : metamodels) {
-      String fileName = mm.getEcoreFile().getFilename();
-      File ecoreFile = new File(targetDir, fileName);
-      Files.write(ecoreFile.toPath(), mm.getEcoreFile().getData());
-    }
-  }
-
   private record CreateContext(User user, MetaModel metaModel, FileStorage ecoreFile) {}
 
   /**
-   * Result of {@link #create(String, MetaModelPostRequest)}.
+   * Result of {@link #create(Long, MetaModelPostRequest)}.
    *
    * @param metaModel the created metamodel
    * @param message the message to return to the caller

@@ -2,8 +2,11 @@ package tools.vitruv.methodologist.general.service;
 
 import static tools.vitruv.methodologist.messages.Error.FILE_HASHING_EXCEPTION;
 import static tools.vitruv.methodologist.messages.Error.FILE_ID_NOT_FOUND_ERROR;
+import static tools.vitruv.methodologist.messages.Error.NEO_JOIN_FILE_EXTENSION_ERROR;
 import static tools.vitruv.methodologist.messages.Error.USER_EMAIL_NOT_FOUND_ERROR;
 
+import jakarta.ws.rs.BadRequestException;
+import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -11,14 +14,17 @@ import java.util.List;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.experimental.FieldDefaults;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import tools.vitruv.methodologist.exception.FileAlreadyExistsException;
 import tools.vitruv.methodologist.exception.FileHashingException;
 import tools.vitruv.methodologist.exception.NotFoundException;
+import tools.vitruv.methodologist.exception.OwnerRequiredException;
 import tools.vitruv.methodologist.general.FileEnumType;
 import tools.vitruv.methodologist.general.controller.responsedto.FileStorageResponse;
+import tools.vitruv.methodologist.general.event.ReactionFileUpdatedEvent;
 import tools.vitruv.methodologist.general.mapper.FileStorageMapper;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.general.model.repository.FileStorageRepository;
@@ -34,9 +40,13 @@ import tools.vitruv.methodologist.user.model.repository.UserRepository;
 @AllArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class FileStorageService {
+  /** File name extension of NeoJoin view definitions. */
+  public static final String NEO_JOIN_EXTENSION = ".nj";
+
   FileStorageRepository fileStorageRepository;
   UserRepository userRepository;
   FileStorageMapper fileStorageMapper;
+  ApplicationEventPublisher applicationEventPublisher;
 
   /**
    * Ecore and GenModel files may be stored more than once with identical content. Each metamodel
@@ -48,6 +58,20 @@ public class FileStorageService {
    */
   private static boolean rejectsDuplicateContent(FileEnumType type) {
     return type != FileEnumType.ECORE && type != FileEnumType.GEN_MODEL;
+  }
+
+  /**
+   * Rejects a NeoJoin file whose name does not end in {@value #NEO_JOIN_EXTENSION}.
+   *
+   * @param type the type of the file
+   * @param fileName the name of the file
+   * @throws BadRequestException if the file is a NeoJoin file with another name
+   */
+  private static void checkFileName(FileEnumType type, String fileName) {
+    if (type == FileEnumType.NEO_JOIN
+        && (fileName == null || !fileName.endsWith(NEO_JOIN_EXTENSION))) {
+      throw new BadRequestException(NEO_JOIN_FILE_EXTENSION_ERROR);
+    }
   }
 
   /**
@@ -75,53 +99,57 @@ public class FileStorageService {
    * Stores a file in the system. Ecore and GenModel files are always stored as a new row. Other
    * file types are rejected when the same user already stored identical content.
    *
-   * @param callerUserEmail email of the user storing the file
+   * @param callerId ID of the user storing the file
    * @param file the MultipartFile to store
    * @param type the type of file being stored
    * @return FileStorageResponse containing the stored file's ID
    * @throws Exception if file hashing fails
    * @throws NotFoundException if the user email is not found
-   * @throws IllegalArgumentException if the file is empty
+   * @throws BadRequestException if the file is empty, or it is a NeoJoin file whose name does not
+   *     end in {@value #NEO_JOIN_EXTENSION}
    * @throws FileAlreadyExistsException if a non-metamodel file with the same content already exists
    *     for the user
    */
   @Transactional(rollbackFor = Exception.class)
-  public FileStorageResponse storeFile(
-      String callerUserEmail, MultipartFile file, FileEnumType type) throws Exception {
+  public FileStorageResponse storeFile(Long callerId, MultipartFile file, FileEnumType type)
+      throws Exception {
     return storeFile(
-        callerUserEmail, file.getBytes(), file.getOriginalFilename(), file.getContentType(), type);
+        callerId, file.getBytes(), file.getOriginalFilename(), file.getContentType(), type);
   }
 
   /**
-   * Stores raw bytes as a file with the same rules as {@link #storeFile(String, MultipartFile,
+   * Stores raw bytes as a file with the same rules as {@link #storeFile(Long, MultipartFile,
    * FileEnumType)}.
    *
-   * @param callerUserEmail email of the user storing the file
+   * @param callerId ID of the user storing the file
    * @param data the file contents
    * @param fileName the name of the file
    * @param contentType the MIME type of the file
    * @param type the type of file being stored
    * @return FileStorageResponse containing the stored file's ID
    * @throws NotFoundException if the user email is not found
-   * @throws IllegalArgumentException if the file is empty
+   * @throws BadRequestException if the file is empty, or it is a NeoJoin file whose name does not
+   *     end in {@value #NEO_JOIN_EXTENSION}
    * @throws FileAlreadyExistsException if a non-metamodel file with the same content already exists
    *     for the user
    */
   @Transactional(rollbackFor = Exception.class)
   public FileStorageResponse storeFile(
-      String callerUserEmail, byte[] data, String fileName, String contentType, FileEnumType type) {
+      Long callerId, byte[] data, String fileName, String contentType, FileEnumType type) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerUserEmail)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new NotFoundException(USER_EMAIL_NOT_FOUND_ERROR));
     if (data == null || data.length == 0) {
-      throw new IllegalArgumentException("File is empty");
+      throw new BadRequestException("File is empty");
     }
+    checkFileName(type, fileName);
 
     String sha = sha256Hex(data);
 
     if (rejectsDuplicateContent(type)
-        && fileStorageRepository.existsByUserAndSha256AndSizeBytes(user, sha, data.length)) {
+        && fileStorageRepository.existsByUserAndSha256AndSizeBytesAndTypeNot(
+            user, sha, data.length, FileEnumType.VSUM_VERSION_FILE)) {
       throw new FileAlreadyExistsException();
     }
 
@@ -153,6 +181,28 @@ public class FileStorageService {
   }
 
   /**
+   * Retrieves a file by its ID on behalf of a caller, enforcing read access.
+   *
+   * <p>A missing file and a file the caller may not read are reported identically, so file IDs
+   * cannot be probed.
+   *
+   * @param callerId the ID of the requesting user
+   * @param id the ID of the file to retrieve
+   * @return the FileStorage entity
+   * @throws NotFoundException if the file does not exist or the caller may not read it
+   * @see FileStorageRepository#isReadableBy(Long, String)
+   */
+  @Transactional(readOnly = true)
+  public FileStorage getReadableFile(Long callerId, Long id) {
+    if (!fileStorageRepository.isReadableBy(id, callerId)) {
+      throw new NotFoundException(FILE_ID_NOT_FOUND_ERROR);
+    }
+    return fileStorageRepository
+        .findById(id)
+        .orElseThrow(() -> new NotFoundException(FILE_ID_NOT_FOUND_ERROR));
+  }
+
+  /**
    * Creates a clone of the provided FileStorage object, saves the cloned instance into the
    * repository, and returns the saved instance.
    *
@@ -173,73 +223,139 @@ public class FileStorageService {
    * <p>The existing file is identified by its ID. The caller must be the owner of the file. If a
    * different file of the same user with identical content already exists, the update is rejected.
    *
-   * @param callerUserEmail email of the user requesting the update
+   * @param callerId ID of the user requesting the update
    * @param fileId the ID of the existing file to update
    * @param file the new MultipartFile whose content will replace the existing file content
    * @return FileStorageResponse containing the updated file's ID
-   * @throws Exception if file hashing fails
-   * @throws NotFoundException if the user email is not found
-   * @throws IllegalArgumentException if the file is empty or the file ID is not found
+   * @throws IOException if the uploaded file cannot be read
+   * @throws NotFoundException if the user email is not found or the file is not found
+   * @throws BadRequestException if the file is empty
+   * @throws OwnerRequiredException if file does not belong to the caller
    * @throws FileAlreadyExistsException if another file with the same content already exists for the
    *     same user
    */
   @Transactional(rollbackFor = Exception.class)
-  public FileStorageResponse updateFile(String callerUserEmail, Long fileId, MultipartFile file)
-      throws Exception {
-    return updateFile(
-        callerUserEmail,
+  public FileStorageResponse updateFile(Long callerId, Long fileId, MultipartFile file)
+      throws IOException {
+    return overwriteFile(
+        callerId,
         fileId,
+        FileEnumType.REACTION,
         file.getBytes(),
         file.getOriginalFilename(),
         file.getContentType());
   }
 
   /**
-   * Updates an existing reaction file from raw bytes. Ownership and type checks match {@link
-   * #updateFile(String, Long, MultipartFile)}.
+   * Updates an existing file of the given type with the content of an uploaded file. The checks
+   * match {@link #updateFile(Long, Long, FileEnumType, byte[], String, String)}.
    *
-   * @param callerUserEmail email of the user requesting the update
+   * @param callerId ID of the user requesting the update
+   * @param fileId the ID of the existing file to update
+   * @param type the type the existing file must have; it is kept
+   * @param file the new MultipartFile whose content will replace the existing file content
+   * @return FileStorageResponse containing the updated file's ID
+   * @throws IOException if the uploaded file cannot be read
+   */
+  @Transactional(rollbackFor = Exception.class)
+  public FileStorageResponse updateFile(
+      Long callerId, Long fileId, FileEnumType type, MultipartFile file) throws IOException {
+    return overwriteFile(
+        callerId, fileId, type, file.getBytes(), file.getOriginalFilename(), file.getContentType());
+  }
+
+  /**
+   * Updates an existing reaction file from raw bytes. Ownership and type checks match {@link
+   * #updateFile(Long, Long, MultipartFile)}.
+   *
+   * @param callerId ID of the user requesting the update
    * @param fileId the ID of the existing file to update
    * @param data the replacement file contents
    * @param fileName the name of the file
    * @param contentType the MIME type of the file
    * @return FileStorageResponse containing the updated file's ID
    * @throws NotFoundException if the user email or file is not found
-   * @throws IllegalArgumentException if the file is empty or does not belong to the caller
+   * @throws BadRequestException if the file is empty
+   * @throws OwnerRequiredException if file does not belong to the caller
    */
   @Transactional(rollbackFor = Exception.class)
   public FileStorageResponse updateFile(
-      String callerUserEmail, Long fileId, byte[] data, String fileName, String contentType) {
+      Long callerId, Long fileId, byte[] data, String fileName, String contentType) {
+    return overwriteFile(callerId, fileId, FileEnumType.REACTION, data, fileName, contentType);
+  }
+
+  /**
+   * Overwrites the content and name of an existing file of the given type from raw bytes. The type
+   * of the file does not change.
+   *
+   * @param callerId ID of the user requesting the update
+   * @param fileId the ID of the existing file to update
+   * @param type the type the existing file must have
+   * @param data the replacement file contents
+   * @param fileName the name of the file
+   * @param contentType the MIME type of the file
+   * @return FileStorageResponse containing the updated file's ID
+   * @throws NotFoundException if the user email is not found, or no file of the given type has the
+   *     ID
+   * @throws BadRequestException if the file is empty, or it is a NeoJoin file whose name does not
+   *     end in {@value #NEO_JOIN_EXTENSION}
+   * @throws OwnerRequiredException if file does not belong to the caller
+   */
+  @Transactional(rollbackFor = Exception.class)
+  public FileStorageResponse updateFile(
+      Long callerId,
+      Long fileId,
+      FileEnumType type,
+      byte[] data,
+      String fileName,
+      String contentType) {
+    return overwriteFile(callerId, fileId, type, data, fileName, contentType);
+  }
+
+  /**
+   * Shared implementation of the {@code updateFile} overloads; runs in the caller's transaction.
+   */
+  private FileStorageResponse overwriteFile(
+      Long callerId,
+      Long fileId,
+      FileEnumType type,
+      byte[] data,
+      String fileName,
+      String contentType) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerUserEmail)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new NotFoundException(USER_EMAIL_NOT_FOUND_ERROR));
 
     FileStorage existing =
         fileStorageRepository
-            .findByIdAndType(fileId, FileEnumType.REACTION)
-            .orElseThrow(() -> new NotFoundException("File not found"));
+            .findByIdAndType(fileId, type)
+            .orElseThrow(() -> new NotFoundException("File"));
 
     if (existing.getUser() == null
         || existing.getUser().getId() == null
         || !existing.getUser().getId().equals(user.getId())) {
-      throw new IllegalArgumentException("File does not belong to the requesting user");
+      throw new OwnerRequiredException();
     }
 
     if (data == null || data.length == 0) {
-      throw new IllegalArgumentException("File is empty");
+      throw new BadRequestException("File is empty");
     }
+    checkFileName(type, fileName);
 
     String sha = sha256Hex(data);
 
     existing.setFilename(fileName);
-    existing.setType(FileEnumType.REACTION);
+    existing.setType(type);
     existing.setContentType(contentType == null ? "application/octet-stream" : contentType);
     existing.setSizeBytes(data.length);
     existing.setSha256(sha);
     existing.setData(data);
 
     fileStorageRepository.save(existing);
+    if (type == FileEnumType.REACTION) {
+      applicationEventPublisher.publishEvent(new ReactionFileUpdatedEvent(existing.getId()));
+    }
 
     return FileStorageResponse.builder().id(existing.getId()).build();
   }
@@ -258,22 +374,22 @@ public class FileStorageService {
 
   /**
    * Removes a {@link tools.vitruv.methodologist.general.model.FileStorage} identified by {@code id}
-   * if it belongs to the user with the given {@code callerEmail} and the user is not marked as
-   * removed (i.e. {@code user.removedAt} is {@code null}).
+   * if it belongs to the user with the given {@code callerId} and the user is not marked as removed
+   * (i.e. {@code user.removedAt} is {@code null}).
    *
    * <p>The operation is performed inside a transaction. If no matching file is found, a {@link
    * tools.vitruv.methodologist.exception.NotFoundException} is thrown.
    *
-   * @param callerEmail the email of the caller / owner of the file (must not be {@code null})
+   * @param callerId the ID of the caller / owner of the file (must not be {@code null})
    * @param id the identifier of the file to remove (must not be {@code null})
    * @throws tools.vitruv.methodologist.exception.NotFoundException if the file with the given id
    *     and owner email is not found or the owning user is removed
    */
   @Transactional
-  public void remove(String callerEmail, Long id) {
+  public void remove(Long callerId, Long id) {
     FileStorage fileStorage =
         fileStorageRepository
-            .findByIdAndUser_EmailAndUser_RemovedAtIsNull(id, callerEmail)
+            .findByIdAndUser_IdAndUser_RemovedAtIsNull(id, callerId)
             .orElseThrow(() -> new NotFoundException(FILE_ID_NOT_FOUND_ERROR));
 
     fileStorageRepository.delete(fileStorage);

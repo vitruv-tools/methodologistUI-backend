@@ -5,7 +5,10 @@ import static tools.vitruv.methodologist.messages.Error.METAMODEL_RELATION_REACT
 import static tools.vitruv.methodologist.messages.Error.METAMODEL_RELATION_UPDATE_NOT_ALLOWED_ERROR;
 import static tools.vitruv.methodologist.messages.Error.REACTION_FILE_IDS_ID_NOT_FOUND_ERROR;
 
+import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -22,7 +25,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.vitruv.methodologist.exception.MetaModelRelationCreationException;
 import tools.vitruv.methodologist.exception.NotFoundException;
-import tools.vitruv.methodologist.general.FileEnumType;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.general.model.repository.FileStorageRepository;
 import tools.vitruv.methodologist.vsum.controller.dto.request.MetaModelRelationRequest;
@@ -42,54 +44,68 @@ public class MetaModelRelationService {
   MetaModelRelationRepository metaModelRelationRepository;
   FileStorageRepository fileStorageRepository;
   VsumMetaModelRepository vsumMetaModelRepository;
+  EntityManager entityManager;
 
   /**
    * Creates relations for the given requests. Requires a reaction file or a non-empty fine-granular
    * set.
    *
+   * @param callerId the ID of the acting user
    * @param vsum the VSUM to create relations for
    * @param requests the list of requests
+   * @param reactionFileAccess whose reaction files may be attached
    * @return a map of requests to created relations
    */
   @Transactional
   public Map<MetaModelRelationRequest, MetaModelRelation> create(
-      Vsum vsum, List<MetaModelRelationRequest> requests) {
+      Long callerId,
+      Vsum vsum,
+      List<MetaModelRelationRequest> requests,
+      ReactionFileAccess reactionFileAccess) {
     Map<MetaModelRelationRequest, MetaModelRelation> map = new HashMap<>();
     if (requests != null) {
       requests.forEach(r -> map.put(r, null));
     }
-    return createOrUpdate(vsum, map, false);
+    return createOrUpdate(callerId, vsum, map, false, reactionFileAccess);
   }
 
   /**
    * Updates relations for the given requests. Requires a reaction file or a non-empty fine-granular
    * set.
    *
+   * @param callerId the ID of the acting user
    * @param vsum the VSUM to update relations for
    * @param metaModelRelationRequestToRelation the map of requests to existing relations
+   * @param reactionFileAccess whose reaction files may be attached
    * @return a map of requests to updated relations
    */
   @Transactional
   public Map<MetaModelRelationRequest, MetaModelRelation> update(
+      Long callerId,
       Vsum vsum,
-      Map<MetaModelRelationRequest, MetaModelRelation> metaModelRelationRequestToRelation) {
-    return createOrUpdate(vsum, metaModelRelationRequestToRelation, true);
+      Map<MetaModelRelationRequest, MetaModelRelation> metaModelRelationRequestToRelation,
+      ReactionFileAccess reactionFileAccess) {
+    return createOrUpdate(
+        callerId, vsum, metaModelRelationRequestToRelation, true, reactionFileAccess);
   }
 
   /**
    * Creates or updates relations for the given requests. Requires a reaction file or a non-empty
    * fine-granular set.
    *
+   * @param callerId the ID of the acting user
    * @param vsum the VSUM to create or update relations for
    * @param metaModelRelationRequestToRelation the map of requests to relations
    * @param allowUpdate whether to allow updates of existing relations
+   * @param reactionFileAccess whose reaction files may be attached
    * @return a map of requests to created or updated relations
    */
-  @Transactional
   protected Map<MetaModelRelationRequest, MetaModelRelation> createOrUpdate(
+      Long callerId,
       Vsum vsum,
       Map<MetaModelRelationRequest, MetaModelRelation> metaModelRelationRequestToRelation,
-      boolean allowUpdate) {
+      boolean allowUpdate,
+      ReactionFileAccess reactionFileAccess) {
     var result = new HashMap<MetaModelRelationRequest, MetaModelRelation>();
     if (metaModelRelationRequestToRelation == null
         || metaModelRelationRequestToRelation.isEmpty()) {
@@ -118,8 +134,8 @@ public class MetaModelRelationService {
     Map<Long, FileStorage> reactionFileById =
         reactionFileIds.isEmpty()
             ? Map.of()
-            : fileStorageRepository
-                .findAllByIdInAndType(reactionFileIds, FileEnumType.REACTION)
+            : reactionFileAccess
+                .findAttachable(fileStorageRepository, reactionFileIds, callerId, vsum)
                 .stream()
                 .collect(Collectors.toMap(FileStorage::getId, fileStorage -> fileStorage));
 
@@ -214,11 +230,55 @@ public class MetaModelRelationService {
   }
 
   /**
-   * Deletes all {@link MetaModelRelation} associations linked to the specified {@link Vsum}.
+   * Removes relations from a VSUM without deleting them, so that {@link #restore(Vsum, Collection)}
+   * can bring them back as they were.
+   *
+   * @param vsum the VSUM the relations belong to
+   * @param relations the relations to remove
+   */
+  @Transactional
+  public void remove(Vsum vsum, Collection<MetaModelRelation> relations) {
+    if (relations.isEmpty()) {
+      return;
+    }
+    // Detach first: the relations' hash codes change with removedAt.
+    if (vsum.getMetaModelRelations() != null) {
+      relations.forEach(vsum.getMetaModelRelations()::remove);
+    }
+    Instant now = Instant.now();
+    relations.forEach(relation -> relation.setRemovedAt(now));
+    metaModelRelationRepository.saveAll(relations);
+  }
+
+  /**
+   * Restores removed relations of a VSUM as they were. Flushes, so that later queries of the same
+   * transaction see them, e.g. a reaction file they use counts as used by the VSUM.
+   *
+   * @param vsum the VSUM the relations belong to
+   * @param relations the removed relations to restore
+   */
+  @Transactional
+  public void restore(Vsum vsum, Collection<MetaModelRelation> relations) {
+    if (relations.isEmpty()) {
+      return;
+    }
+    relations.forEach(relation -> relation.setRemovedAt(null));
+    metaModelRelationRepository.saveAll(relations);
+    if (vsum.getMetaModelRelations() != null) {
+      vsum.getMetaModelRelations().addAll(relations);
+    }
+    entityManager.flush();
+  }
+
+  /**
+   * Deletes all {@link MetaModelRelation} associations linked to the specified {@link Vsum},
+   * removed ones included.
    *
    * @param vsum the VSUM whose metamodel relations should be deleted
    */
   public void deleteByVsum(Vsum vsum) {
     metaModelRelationRepository.deleteMetaModelRelationByVsum(vsum);
+    metaModelRelationRepository.deleteAll(
+        metaModelRelationRepository.findRemovedByVsumId(vsum.getId()));
   }
 }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategy;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import io.netty.channel.ChannelOption;
 import java.time.Duration;
 import java.util.Map;
 import lombok.AllArgsConstructor;
@@ -11,6 +12,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.reactive.function.BodyInserters;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Mono;
 import reactor.netty.http.client.HttpClient;
@@ -35,7 +38,14 @@ import tools.vitruv.methodologist.exception.UncheckedRuntimeException;
 @Component
 public class KeycloakApiHandler {
   public static final int RESPONSE_TIMEOUT_IN_SECONDS = 5;
+  public static final int CONNECT_TIMEOUT_IN_MILLIS = 5_000;
   public static final String POST_TOKEN_URL = "/realms/methodologist/protocol/openid-connect/token";
+  private static final String OAUTH_ERROR = "error";
+  private static final String INVALID_GRANT = "invalid_grant";
+  private static final String UNREADABLE_ERROR = "unreadable";
+  private static final String CLIENT_ID = "client_id";
+  private static final String GRANT_TYPE = "grant_type";
+
   private final WebClient webClient;
   private final ObjectMapper mapper = new ObjectMapper();
 
@@ -43,14 +53,17 @@ public class KeycloakApiHandler {
   private String clientId;
 
   /**
-   * Constructs a KeycloakApiHandler with the specified base URL. Configures WebClient with response
-   * timeout and content type headers.
+   * Constructs a KeycloakApiHandler with the specified base URL. Configures WebClient with connect
+   * and response timeouts and content type headers, so an unreachable Keycloak can't block a caller
+   * for long.
    *
    * @param baseUrl the base URL of the Keycloak server
    */
   public KeycloakApiHandler(@Value("${third_api.keycloak.base_url}") String baseUrl) {
     HttpClient httpClient =
-        HttpClient.create().responseTimeout(Duration.ofSeconds(RESPONSE_TIMEOUT_IN_SECONDS));
+        HttpClient.create()
+            .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, CONNECT_TIMEOUT_IN_MILLIS)
+            .responseTimeout(Duration.ofSeconds(RESPONSE_TIMEOUT_IN_SECONDS));
 
     this.webClient =
         WebClient.builder()
@@ -79,7 +92,7 @@ public class KeycloakApiHandler {
               new ExchangeTokenPostBody(token, userId),
               new TypeReference<Map<String, String>>() {});
       formData.setAll(fieldMap);
-    } catch (Exception e) {
+    } catch (IllegalArgumentException e) {
       throw new ParseThirdPartyApiResponseException(e.getMessage());
     }
 
@@ -89,10 +102,9 @@ public class KeycloakApiHandler {
         .body(BodyInserters.fromFormData(formData))
         .retrieve()
         .bodyToMono(KeycloakWebToken.class)
-        .doOnError(
-            (exception) -> {
-              throw new UncheckedRuntimeException(exception.getMessage());
-            })
+        .onErrorMap(
+            exception ->
+                new UncheckedRuntimeException("Token exchange with Keycloak failed", exception))
         .block();
   }
 
@@ -102,14 +114,17 @@ public class KeycloakApiHandler {
    * @param username the user's username
    * @param password the user's password
    * @return KeycloakWebToken containing the access token information
-   * @throws tools.vitruv.methodologist.exception.UnauthorizedException if credentials are invalid
-   * @throws tools.vitruv.methodologist.exception.UncheckedRuntimeException if the token request
-   *     fails
+   * @throws tools.vitruv.methodologist.exception.UnauthorizedException if Keycloak rejects the
+   *     credentials
+   * @throws tools.vitruv.methodologist.exception.UncheckedRuntimeException if Keycloak answers the
+   *     token request with another error
+   * @throws org.springframework.web.reactive.function.client.WebClientException if Keycloak cannot
+   *     be reached
    */
   public KeycloakWebToken getAccessTokenOrThrow(String username, String password) {
     LinkedMultiValueMap<String, String> formData = new LinkedMultiValueMap<String, String>();
-    formData.add("client_id", clientId);
-    formData.add("grant_type", "password");
+    formData.add(CLIENT_ID, clientId);
+    formData.add(GRANT_TYPE, "password");
     formData.add("username", username);
     formData.add("password", password);
 
@@ -119,23 +134,8 @@ public class KeycloakApiHandler {
         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
         .body(BodyInserters.fromFormData(formData))
         .retrieve()
-        .onStatus(
-            HttpStatusCode::isError,
-            response ->
-                response
-                    .bodyToMono(String.class)
-                    .handle(
-                        (body, handler) -> {
-                          if (response.statusCode().equals(HttpStatus.UNAUTHORIZED)) {
-                            throw new UnauthorizedException();
-                          }
-                          throw new UncheckedRuntimeException(body);
-                        }))
+        .onStatus(HttpStatusCode::isError, KeycloakApiHandler::tokenRequestError)
         .bodyToMono(KeycloakWebToken.class)
-        .doOnError(
-            exception -> {
-              throw new UncheckedRuntimeException(exception.getMessage());
-            })
         .block();
   }
 
@@ -144,39 +144,89 @@ public class KeycloakApiHandler {
    *
    * @param refreshToken the refresh token to use
    * @return KeycloakWebToken containing the new access token information
-   * @throws tools.vitruv.methodologist.exception.UnauthorizedException if the refresh token is
-   *     invalid
-   * @throws tools.vitruv.methodologist.exception.UncheckedRuntimeException if the token refresh
-   *     request fails
+   * @throws tools.vitruv.methodologist.exception.UnauthorizedException if Keycloak rejects the
+   *     refresh token, e.g. because it expired
+   * @throws tools.vitruv.methodologist.exception.UncheckedRuntimeException if Keycloak answers the
+   *     token request with another error
+   * @throws org.springframework.web.reactive.function.client.WebClientException if Keycloak cannot
+   *     be reached
    */
   public KeycloakWebToken getAccessTokenByRefreshToken(String refreshToken) {
     LinkedMultiValueMap<String, String> formData = new LinkedMultiValueMap<String, String>();
-    formData.add("client_id", clientId);
-    formData.add("grant_type", "refresh_token");
+    formData.add(CLIENT_ID, clientId);
+    formData.add(GRANT_TYPE, "refresh_token");
     formData.add("refresh_token", refreshToken);
 
     return webClient
         .post()
-        .uri(POST_TOKEN_URL) // Example:
-        // http://localhost:8383/realms/investino/protocol/openid-connect/token
+        .uri(POST_TOKEN_URL)
         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
         .body(BodyInserters.fromFormData(formData))
         .retrieve()
-        .onStatus(
-            HttpStatusCode::is4xxClientError,
-            response -> {
-              if (response.statusCode().equals(HttpStatus.UNAUTHORIZED)) {
-                return Mono.error(new UnauthorizedException());
-              }
-              return Mono.error(
-                  new UncheckedRuntimeException("Client error: " + response.statusCode()));
-            })
-        .onStatus(
-            HttpStatusCode::is5xxServerError,
-            response ->
-                Mono.error(new UncheckedRuntimeException("Client error: " + response.statusCode())))
+        .onStatus(HttpStatusCode::isError, KeycloakApiHandler::tokenRequestError)
         .bodyToMono(KeycloakWebToken.class)
         .block();
+  }
+
+  /**
+   * Retrieves an access token for a confidential client's service account using the client
+   * credentials grant.
+   *
+   * @param serviceClientId the ID of the confidential client
+   * @param serviceClientSecret the secret of the confidential client
+   * @return KeycloakWebToken containing the access token and its lifetime
+   * @throws tools.vitruv.methodologist.exception.UnauthorizedException if Keycloak rejects the
+   *     grant
+   * @throws tools.vitruv.methodologist.exception.UncheckedRuntimeException if Keycloak answers the
+   *     token request with another error, e.g. {@code invalid_client} for wrong client credentials
+   * @throws org.springframework.web.reactive.function.client.WebClientException if Keycloak cannot
+   *     be reached
+   */
+  public KeycloakWebToken getClientCredentialsTokenOrThrow(
+      String serviceClientId, String serviceClientSecret) {
+    LinkedMultiValueMap<String, String> formData = new LinkedMultiValueMap<>();
+    formData.add(CLIENT_ID, serviceClientId);
+    formData.add("client_secret", serviceClientSecret);
+    formData.add(GRANT_TYPE, "client_credentials");
+
+    return webClient
+        .post()
+        .uri(POST_TOKEN_URL)
+        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        .body(BodyInserters.fromFormData(formData))
+        .retrieve()
+        .onStatus(HttpStatusCode::isError, KeycloakApiHandler::tokenRequestError)
+        .bodyToMono(KeycloakWebToken.class)
+        .block();
+  }
+
+  /**
+   * Turns an error response of the token endpoint into an exception. A grant that Keycloak rejects
+   * (OAuth error {@code invalid_grant}: wrong credentials, a disabled account, an expired refresh
+   * token) becomes an {@link UnauthorizedException}; any other error, such as a misconfigured
+   * client or a failing Keycloak, becomes an {@link UncheckedRuntimeException}. The response body
+   * is not put into the exception, only the status and the OAuth error code.
+   */
+  private static Mono<Throwable> tokenRequestError(ClientResponse response) {
+    int status = response.statusCode().value();
+    return response
+        .bodyToMono(new ParameterizedTypeReference<Map<String, Object>>() {})
+        .map(body -> String.valueOf(body.get(OAUTH_ERROR)))
+        .onErrorReturn(UNREADABLE_ERROR)
+        .defaultIfEmpty(UNREADABLE_ERROR)
+        .map(error -> toTokenRequestException(status, error));
+  }
+
+  private static Throwable toTokenRequestException(int status, String error) {
+    boolean rejectedGrant =
+        INVALID_GRANT.equals(error)
+            || (status == HttpStatus.UNAUTHORIZED.value() && UNREADABLE_ERROR.equals(error));
+    if (rejectedGrant) {
+      return new UnauthorizedException();
+    }
+    return new UncheckedRuntimeException(
+        String.format(
+            "Keycloak answered the token request with status %d and error '%s'", status, error));
   }
 
   /** DTO for token exchange request body parameters. */

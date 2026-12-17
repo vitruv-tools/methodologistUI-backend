@@ -31,13 +31,13 @@ public class LowCodeReactionService {
    * Generates a reaction from the request template and stores it as a {@link FileEnumType#REACTION}
    * file. When {@code fileStorage} is present the existing file is overwritten.
    *
-   * @param callerUserEmail the email of the caller
+   * @param callerId the ID of the caller
    * @param lowCodeReactionRequestBase the low-code reaction request
    * @param fileStorage the existing file storage, or {@code null} to create a new file
    * @return the saved file storage
    */
   public FileStorage generateAndSaveReaction(
-      String callerUserEmail,
+      Long callerId,
       LowCodeReactionRequestBase lowCodeReactionRequestBase,
       FileStorage fileStorage) {
     String output = applyTemplate(lowCodeReactionRequestBase);
@@ -47,7 +47,7 @@ public class LowCodeReactionService {
     if (fileStorage != null) {
       fileStorageResponse =
           fileStorageService.updateFile(
-              callerUserEmail,
+              callerId,
               fileStorage.getId(),
               data,
               fileStorage.getFilename(),
@@ -57,7 +57,7 @@ public class LowCodeReactionService {
       fileName = fileName.replaceAll("[\\\\/:*?\"<>|]", "_");
       fileStorageResponse =
           fileStorageService.storeFile(
-              callerUserEmail, data, fileName, "text/plain", FileEnumType.REACTION);
+              callerId, data, fileName, "text/plain", FileEnumType.REACTION);
     }
 
     return fileStorageService.getFile(fileStorageResponse.getId());

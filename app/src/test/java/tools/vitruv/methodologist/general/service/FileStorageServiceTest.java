@@ -6,26 +6,32 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.anyList;
-import static org.mockito.Mockito.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.BadRequestException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.mock.web.MockMultipartFile;
 import tools.vitruv.methodologist.exception.FileAlreadyExistsException;
 import tools.vitruv.methodologist.exception.NotFoundException;
+import tools.vitruv.methodologist.exception.OwnerRequiredException;
 import tools.vitruv.methodologist.general.FileEnumType;
 import tools.vitruv.methodologist.general.controller.responsedto.FileStorageResponse;
+import tools.vitruv.methodologist.general.event.ReactionFileUpdatedEvent;
 import tools.vitruv.methodologist.general.mapper.FileStorageMapper;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.general.model.repository.FileStorageRepository;
@@ -40,6 +46,8 @@ class FileStorageServiceTest {
   @Mock private UserRepository userRepository;
 
   @Mock private FileStorageMapper fileStorageMapper;
+
+  @Mock private ApplicationEventPublisher applicationEventPublisher;
 
   @InjectMocks private FileStorageService fileStorageService;
 
@@ -68,12 +76,11 @@ class FileStorageServiceTest {
 
   @Test
   void storeFile_newFile_success() throws Exception {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(anyString()))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(anyLong())).thenReturn(Optional.of(testUser));
     when(fileStorageRepository.save(any(FileStorage.class))).thenReturn(testFileStorage);
 
     FileStorageResponse response =
-        fileStorageService.storeFile("test@example.com", testFile, FileEnumType.GEN_MODEL);
+        fileStorageService.storeFile(1L, testFile, FileEnumType.GEN_MODEL);
 
     assertNotNull(response);
     verify(fileStorageRepository)
@@ -87,25 +94,23 @@ class FileStorageServiceTest {
 
   @Test
   void storeFile_userNotFound_throwsNotFoundException() {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(anyString()))
-        .thenReturn(Optional.empty());
+    when(userRepository.findByIdAndRemovedAtIsNull(anyLong())).thenReturn(Optional.empty());
 
     assertThrows(
         NotFoundException.class,
-        () -> fileStorageService.storeFile("test@example.com", testFile, FileEnumType.GEN_MODEL));
+        () -> fileStorageService.storeFile(1L, testFile, FileEnumType.GEN_MODEL));
   }
 
   @Test
-  void storeFile_emptyFile_throwsIllegalArgumentException() {
+  void storeFile_emptyFile_throwsBadRequestException() {
     MockMultipartFile emptyFile =
         new MockMultipartFile("file", "empty.txt", "text/plain", new byte[0]);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(anyString()))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(anyLong())).thenReturn(Optional.of(testUser));
 
     assertThrows(
-        IllegalArgumentException.class,
-        () -> fileStorageService.storeFile("test@example.com", emptyFile, FileEnumType.GEN_MODEL));
+        BadRequestException.class,
+        () -> fileStorageService.storeFile(1L, emptyFile, FileEnumType.GEN_MODEL));
   }
 
   @Test
@@ -116,6 +121,25 @@ class FileStorageServiceTest {
 
     assertNotNull(result);
     assertEquals(testFileStorage.getId(), result.getId());
+  }
+
+  @Test
+  void getReadableFile_readableFile_returnsFile() {
+    when(fileStorageRepository.isReadableBy(1L, 1L)).thenReturn(true);
+    when(fileStorageRepository.findById(1L)).thenReturn(Optional.of(testFileStorage));
+
+    FileStorage result = fileStorageService.getReadableFile(1L, 1L);
+
+    assertEquals(testFileStorage, result);
+  }
+
+  @Test
+  void getReadableFile_notReadableFile_throwsNotFoundWithoutLoadingFile() {
+    when(fileStorageRepository.isReadableBy(1L, 2L)).thenReturn(false);
+
+    assertThrows(NotFoundException.class, () -> fileStorageService.getReadableFile(2L, 1L));
+
+    verify(fileStorageRepository, never()).findById(anyLong());
   }
 
   @Test
@@ -164,11 +188,10 @@ class FileStorageServiceTest {
 
   @Test
   void updateFile_validRequest_updatesAndReturnsId() throws Exception {
-    String email = "test@example.com";
+    Long callerId = 1L;
     Long fileId = 10L;
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
 
     FileStorage existing = new FileStorage();
     existing.setId(fileId);
@@ -183,7 +206,7 @@ class FileStorageServiceTest {
 
     when(fileStorageRepository.save(any(FileStorage.class))).thenAnswer(inv -> inv.getArgument(0));
 
-    FileStorageResponse response = fileStorageService.updateFile(email, fileId, newFile);
+    FileStorageResponse response = fileStorageService.updateFile(callerId, fileId, newFile);
 
     assertNotNull(response);
     assertEquals(fileId, response.getId());
@@ -200,36 +223,70 @@ class FileStorageServiceTest {
   }
 
   @Test
-  void updateFile_userNotFound_throwsNotFoundException() {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(anyString()))
-        .thenReturn(Optional.empty());
+  void updateFile_publishesReactionFileUpdatedEvent_afterSaving() {
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
+    FileStorage existing = new FileStorage();
+    existing.setId(10L);
+    existing.setUser(testUser);
+    existing.setType(FileEnumType.REACTION);
+    when(fileStorageRepository.findByIdAndType(10L, FileEnumType.REACTION))
+        .thenReturn(Optional.of(existing));
 
+    fileStorageService.updateFile(callerId, 10L, "new".getBytes(), "r.reactions", "text/plain");
+
+    InOrder order = inOrder(fileStorageRepository, applicationEventPublisher);
+    order.verify(fileStorageRepository).save(existing);
+    order.verify(applicationEventPublisher).publishEvent(new ReactionFileUpdatedEvent(10L));
+  }
+
+  @Test
+  void updateFile_doesNotPublishAnEvent_whenTheUpdateIsRejected() {
+    Long callerId = 1L;
+    User otherUser = new User();
+    otherUser.setId(99L);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
+    FileStorage existing = new FileStorage();
+    existing.setId(1L);
+    existing.setUser(otherUser);
+    existing.setType(FileEnumType.REACTION);
+    when(fileStorageRepository.findByIdAndType(1L, FileEnumType.REACTION))
+        .thenReturn(Optional.of(existing));
+
+    byte[] data = "x".getBytes();
     assertThrows(
-        NotFoundException.class,
-        () -> fileStorageService.updateFile("missing@example.com", 1L, testFile));
+        OwnerRequiredException.class,
+        () -> fileStorageService.updateFile(callerId, 1L, data, "r.reactions", null));
+    verify(applicationEventPublisher, never()).publishEvent(any(Object.class));
+  }
+
+  @Test
+  void updateFile_userNotFound_throwsNotFoundException() {
+    when(userRepository.findByIdAndRemovedAtIsNull(anyLong())).thenReturn(Optional.empty());
+
+    assertThrows(NotFoundException.class, () -> fileStorageService.updateFile(99L, 1L, testFile));
   }
 
   @Test
   void updateFile_fileNotFound_throwsNotFoundException() {
-    String email = "test@example.com";
+    Long callerId = 1L;
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
     when(fileStorageRepository.findByIdAndType(1L, FileEnumType.REACTION))
         .thenReturn(Optional.empty());
 
-    assertThrows(NotFoundException.class, () -> fileStorageService.updateFile(email, 1L, testFile));
+    assertThrows(
+        NotFoundException.class, () -> fileStorageService.updateFile(callerId, 1L, testFile));
   }
 
   @Test
-  void updateFile_fileBelongsToAnotherUser_throwsIllegalArgumentException() {
-    String email = "test@example.com";
+  void updateFile_fileBelongsToAnotherUser_throwsOwnerRequiredException() {
+    Long callerId = 1L;
 
     User otherUser = new User();
     otherUser.setId(99L);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
 
     FileStorage existing = new FileStorage();
     existing.setId(1L);
@@ -240,15 +297,14 @@ class FileStorageServiceTest {
         .thenReturn(Optional.of(existing));
 
     assertThrows(
-        IllegalArgumentException.class, () -> fileStorageService.updateFile(email, 1L, testFile));
+        OwnerRequiredException.class, () -> fileStorageService.updateFile(callerId, 1L, testFile));
   }
 
   @Test
-  void updateFile_emptyFile_throwsIllegalArgumentException() {
-    String email = "test@example.com";
+  void updateFile_emptyFile_throwsBadRequestException() {
+    Long callerId = 1L;
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
 
     FileStorage existing = new FileStorage();
     existing.setId(1L);
@@ -262,46 +318,46 @@ class FileStorageServiceTest {
         new MockMultipartFile("file", "empty.txt", "text/plain", new byte[0]);
 
     assertThrows(
-        IllegalArgumentException.class, () -> fileStorageService.updateFile(email, 1L, emptyFile));
+        BadRequestException.class, () -> fileStorageService.updateFile(callerId, 1L, emptyFile));
   }
 
   @Test
   void remove_existingFile_deletesFile() {
-    String email = "test@example.com";
+    Long callerId = 1L;
     Long id = 1L;
 
-    when(fileStorageRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNull(id, email))
+    when(fileStorageRepository.findByIdAndUser_IdAndUser_RemovedAtIsNull(id, callerId))
         .thenReturn(Optional.of(testFileStorage));
 
-    fileStorageService.remove(email, id);
+    fileStorageService.remove(callerId, id);
 
-    verify(fileStorageRepository).findByIdAndUser_EmailAndUser_RemovedAtIsNull(id, email);
+    verify(fileStorageRepository).findByIdAndUser_IdAndUser_RemovedAtIsNull(id, callerId);
     verify(fileStorageRepository).delete(testFileStorage);
   }
 
   @Test
   void remove_nonExistingFile_throwsNotFoundException() {
-    String email = "test@example.com";
+    Long callerId = 1L;
     Long id = 99L;
 
-    when(fileStorageRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNull(id, email))
+    when(fileStorageRepository.findByIdAndUser_IdAndUser_RemovedAtIsNull(id, callerId))
         .thenReturn(Optional.empty());
 
-    assertThrows(NotFoundException.class, () -> fileStorageService.remove(email, id));
+    assertThrows(NotFoundException.class, () -> fileStorageService.remove(callerId, id));
   }
 
   @Test
   void storeFile_bytes_newFile_success() {
     byte[] data = "generated-reaction".getBytes();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(testUser));
-    when(fileStorageRepository.existsByUserAndSha256AndSizeBytes(any(), any(), anyLong()))
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
+    when(fileStorageRepository.existsByUserAndSha256AndSizeBytesAndTypeNot(
+            any(), any(), anyLong(), any()))
         .thenReturn(false);
     when(fileStorageRepository.save(any(FileStorage.class))).thenReturn(testFileStorage);
 
     FileStorageResponse response =
         fileStorageService.storeFile(
-            "test@example.com", data, "generated.reactions", "text/plain", FileEnumType.REACTION);
+            1L, data, "generated.reactions", "text/plain", FileEnumType.REACTION);
 
     assertNotNull(response);
     verify(fileStorageRepository)
@@ -317,8 +373,7 @@ class FileStorageServiceTest {
   @Test
   void storeFile_bytes_duplicateEcore_storesIndependentCopy() {
     byte[] data = "same-ecore".getBytes();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
     when(fileStorageRepository.save(any(FileStorage.class)))
         .thenAnswer(
             invocation -> {
@@ -329,11 +384,11 @@ class FileStorageServiceTest {
 
     FileStorageResponse response =
         fileStorageService.storeFile(
-            "test@example.com", data, "model.ecore", "application/xml", FileEnumType.ECORE);
+            1L, data, "model.ecore", "application/xml", FileEnumType.ECORE);
 
     assertEquals(42L, response.getId());
     verify(fileStorageRepository, never())
-        .existsByUserAndSha256AndSizeBytes(any(), any(), anyLong());
+        .existsByUserAndSha256AndSizeBytesAndTypeNot(any(), any(), anyLong(), any());
     verify(fileStorageRepository)
         .save(
             argThat(
@@ -346,8 +401,7 @@ class FileStorageServiceTest {
   @Test
   void storeFile_bytes_duplicateGenModel_storesIndependentCopy() {
     byte[] data = "same-genmodel".getBytes();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
     when(fileStorageRepository.save(any(FileStorage.class)))
         .thenAnswer(
             invocation -> {
@@ -358,11 +412,11 @@ class FileStorageServiceTest {
 
     FileStorageResponse response =
         fileStorageService.storeFile(
-            "test@example.com", data, "model.genmodel", "application/xml", FileEnumType.GEN_MODEL);
+            1L, data, "model.genmodel", "application/xml", FileEnumType.GEN_MODEL);
 
     assertEquals(43L, response.getId());
     verify(fileStorageRepository, never())
-        .existsByUserAndSha256AndSizeBytes(any(), any(), anyLong());
+        .existsByUserAndSha256AndSizeBytesAndTypeNot(any(), any(), anyLong(), any());
     verify(fileStorageRepository)
         .save(
             argThat(
@@ -372,32 +426,40 @@ class FileStorageServiceTest {
   }
 
   @Test
+  void storeFile_bytes_ignoresTheCopiesOfStableVersions_inTheDuplicateCheck() {
+    byte[] data = "published-reaction".getBytes();
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
+    when(fileStorageRepository.save(any(FileStorage.class))).thenReturn(testFileStorage);
+
+    fileStorageService.storeFile(1L, data, "again.reactions", "text/plain", FileEnumType.REACTION);
+
+    verify(fileStorageRepository)
+        .existsByUserAndSha256AndSizeBytesAndTypeNot(
+            eq(testUser), any(), eq((long) data.length), eq(FileEnumType.VSUM_VERSION_FILE));
+  }
+
+  @Test
   void storeFile_bytes_duplicateHash_throwsFileAlreadyExistsException() {
     byte[] data = "generated-reaction".getBytes();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(testUser));
-    when(fileStorageRepository.existsByUserAndSha256AndSizeBytes(any(), any(), anyLong()))
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
+    when(fileStorageRepository.existsByUserAndSha256AndSizeBytesAndTypeNot(
+            any(), any(), anyLong(), any()))
         .thenReturn(true);
 
     assertThrows(
         FileAlreadyExistsException.class,
         () ->
             fileStorageService.storeFile(
-                "test@example.com",
-                data,
-                "generated.reactions",
-                "text/plain",
-                FileEnumType.REACTION));
+                1L, data, "generated.reactions", "text/plain", FileEnumType.REACTION));
   }
 
   @Test
   void updateFile_bytes_validRequest_updatesAndReturnsId() {
-    String email = "test@example.com";
+    Long callerId = 1L;
     Long fileId = 10L;
     byte[] data = "generated-update".getBytes();
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(testUser));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
 
     FileStorage existing = new FileStorage();
     existing.setId(fileId);
@@ -409,7 +471,7 @@ class FileStorageServiceTest {
     when(fileStorageRepository.save(any(FileStorage.class))).thenAnswer(inv -> inv.getArgument(0));
 
     FileStorageResponse response =
-        fileStorageService.updateFile(email, fileId, data, "generated.reactions", "text/plain");
+        fileStorageService.updateFile(callerId, fileId, data, "generated.reactions", "text/plain");
 
     assertNotNull(response);
     assertEquals(fileId, response.getId());
@@ -441,5 +503,128 @@ class FileStorageServiceTest {
                         && Arrays.equals(file.getData(), newData)
                         && file.getSha256() != null
                         && !file.getSha256().isBlank()));
+  }
+
+  @Test
+  void storeFile_bytes_neoJoinFile_success() {
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
+    when(fileStorageRepository.existsByUserAndSha256AndSizeBytesAndTypeNot(
+            any(), any(), anyLong(), any()))
+        .thenReturn(false);
+    when(fileStorageRepository.save(any(FileStorage.class))).thenReturn(testFileStorage);
+    byte[] data = "export Brake to \"http://brake\"".getBytes();
+
+    fileStorageService.storeFile(1L, data, "Brake.nj", "text/plain", FileEnumType.NEO_JOIN);
+
+    verify(fileStorageRepository)
+        .save(
+            argThat(
+                file ->
+                    "Brake.nj".equals(file.getFilename())
+                        && file.getType() == FileEnumType.NEO_JOIN));
+  }
+
+  @Test
+  void storeFile_neoJoinFileWithoutNjExtension_throwsBadRequestException() {
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
+    MockMultipartFile view =
+        new MockMultipartFile("file", "Brake.txt", "text/plain", "export Brake".getBytes());
+
+    assertThrows(
+        BadRequestException.class,
+        () -> fileStorageService.storeFile(1L, view, FileEnumType.NEO_JOIN));
+    verify(fileStorageRepository, never()).save(any());
+  }
+
+  @Test
+  void storeFile_bytes_neoJoinFileWithoutName_throwsBadRequestException() {
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
+    byte[] data = "export Brake".getBytes();
+
+    assertThrows(
+        BadRequestException.class,
+        () -> fileStorageService.storeFile(1L, data, null, "text/plain", FileEnumType.NEO_JOIN));
+    verify(fileStorageRepository, never()).save(any());
+  }
+
+  @Test
+  void storeFile_bytes_otherTypesDoNotNeedNjExtension() {
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(testUser));
+    when(fileStorageRepository.existsByUserAndSha256AndSizeBytesAndTypeNot(
+            any(), any(), anyLong(), any()))
+        .thenReturn(false);
+    when(fileStorageRepository.save(any(FileStorage.class))).thenReturn(testFileStorage);
+
+    fileStorageService.storeFile(1L, "context X".getBytes(), "rules.txt", null, FileEnumType.OCL);
+
+    verify(fileStorageRepository).save(argThat(file -> "rules.txt".equals(file.getFilename())));
+  }
+
+  @Test
+  void updateFile_neoJoin_overwritesNeoJoinFileAndKeepsItsType() throws Exception {
+    Long callerId = 1L;
+    Long fileId = 20L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
+    FileStorage existing = new FileStorage();
+    existing.setId(fileId);
+    existing.setUser(testUser);
+    existing.setType(FileEnumType.NEO_JOIN);
+    existing.setFilename("Brake.nj");
+    when(fileStorageRepository.findByIdAndType(fileId, FileEnumType.NEO_JOIN))
+        .thenReturn(Optional.of(existing));
+    when(fileStorageRepository.save(any(FileStorage.class))).thenAnswer(inv -> inv.getArgument(0));
+    MockMultipartFile view =
+        new MockMultipartFile("file", "Braking.nj", "text/plain", "export Braking".getBytes());
+
+    FileStorageResponse response =
+        fileStorageService.updateFile(callerId, fileId, FileEnumType.NEO_JOIN, view);
+
+    assertEquals(fileId, response.getId());
+    verify(fileStorageRepository)
+        .save(
+            argThat(
+                fs ->
+                    fs == existing
+                        && "Braking.nj".equals(fs.getFilename())
+                        && fs.getType() == FileEnumType.NEO_JOIN
+                        && Arrays.equals(fs.getData(), "export Braking".getBytes())));
+    // only reaction files are validated after an update
+    verify(applicationEventPublisher, never()).publishEvent(any(Object.class));
+  }
+
+  @Test
+  void updateFile_neoJoinWithoutNjExtension_throwsBadRequestException_andKeepsTheFile() {
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
+    FileStorage existing = new FileStorage();
+    existing.setId(21L);
+    existing.setUser(testUser);
+    existing.setType(FileEnumType.NEO_JOIN);
+    existing.setFilename("Brake.nj");
+    when(fileStorageRepository.findByIdAndType(21L, FileEnumType.NEO_JOIN))
+        .thenReturn(Optional.of(existing));
+    MockMultipartFile view =
+        new MockMultipartFile("file", "Brake.NJ", "text/plain", "export Brake".getBytes());
+
+    assertThrows(
+        BadRequestException.class,
+        () -> fileStorageService.updateFile(callerId, 21L, FileEnumType.NEO_JOIN, view));
+    assertEquals("Brake.nj", existing.getFilename());
+    verify(fileStorageRepository, never()).save(any());
+  }
+
+  @Test
+  void updateFile_neoJoin_onFileOfAnotherType_throwsNotFoundException() {
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(testUser));
+    when(fileStorageRepository.findByIdAndType(22L, FileEnumType.NEO_JOIN))
+        .thenReturn(Optional.empty());
+    MockMultipartFile view =
+        new MockMultipartFile("file", "Brake.nj", "text/plain", "export Brake".getBytes());
+
+    assertThrows(
+        NotFoundException.class,
+        () -> fileStorageService.updateFile(callerId, 22L, FileEnumType.NEO_JOIN, view));
+    verify(fileStorageRepository, never()).save(any());
   }
 }

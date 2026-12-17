@@ -2,6 +2,7 @@ package tools.vitruv.methodologist.vsum.controller;
 
 import static tools.vitruv.methodologist.messages.Message.VSUM_BUILD_REUSED;
 import static tools.vitruv.methodologist.messages.Message.VSUM_BUILD_STARTED;
+import static tools.vitruv.methodologist.messages.Message.VSUM_PUBLISH_STARTED;
 
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -22,11 +23,15 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.vitruv.methodologist.ResponseTemplateDto;
 import tools.vitruv.methodologist.config.KeycloakAuthentication;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumBuildResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.VsumVersionContentResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.VsumVersionResponse;
 import tools.vitruv.methodologist.vsum.service.VsumBuildService;
-import tools.vitruv.methodologist.vsum.service.VsumService;
+import tools.vitruv.methodologist.vsum.service.VsumDeploymentBundleService;
+import tools.vitruv.methodologist.vsum.service.VsumVersionService;
 
 /**
- * Asynchronous VSUM builds: start one, follow its status, and download what it produced.
+ * Asynchronous VSUM builds: start one, follow its status, and download what it produced. Publishing
+ * a stable version runs through the same builds.
  *
  * <p>Every endpoint requires the caller to be a member of the VSUM. The synchronous {@code GET
  * /v1/vsums/{id}/build/*} endpoints in {@link VsumController} remain as blocking wrappers around
@@ -41,7 +46,8 @@ public class VsumBuildController {
       MediaType.parseMediaType("application/java-archive");
 
   private final VsumBuildService vsumBuildService;
-  private final VsumService vsumService;
+  private final VsumDeploymentBundleService vsumDeploymentBundleService;
+  private final VsumVersionService vsumVersionService;
 
   /**
    * Requests a build of the VSUM's current input files.
@@ -61,8 +67,8 @@ public class VsumBuildController {
       KeycloakAuthentication authentication,
       @PathVariable Long id,
       @RequestParam(defaultValue = "false") boolean force) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    VsumBuildService.BuildRequest request = vsumBuildService.requestBuild(callerEmail, id, force);
+    Long callerId = authentication.getUserId();
+    VsumBuildService.BuildRequest request = vsumBuildService.requestBuild(callerId, id, force);
 
     ResponseTemplateDto<VsumBuildResponse> body =
         ResponseTemplateDto.<VsumBuildResponse>builder()
@@ -71,6 +77,32 @@ public class VsumBuildController {
             .build();
     return ResponseEntity.status(request.started() ? HttpStatus.ACCEPTED : HttpStatus.OK)
         .body(body);
+  }
+
+  /**
+   * Downloads the VSUM's project, laid out like the Methodologist Template, for the user to build
+   * with {@code mvn clean verify}. The project is generated on request and not built.
+   *
+   * @param authentication the authenticated Keycloak principal
+   * @param id the VSUM identifier
+   * @return the project as {@code vsum-project.zip}
+   * @throws tools.vitruv.methodologist.exception.NotFoundException if the VSUM lacks the files
+   *     needed for a project
+   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the setup-service rejects
+   *     the inputs or fails
+   */
+  @GetMapping("/v1/vsums/{id}/project")
+  @PreAuthorize("hasRole('user')")
+  public ResponseEntity<byte[]> downloadProject(
+      KeycloakAuthentication authentication, @PathVariable Long id) {
+    Long callerId = authentication.getUserId();
+    byte[] project = vsumBuildService.generateProject(callerId, id);
+
+    HttpHeaders headers = new HttpHeaders();
+    headers.setContentType(APPLICATION_ZIP);
+    headers.setContentDisposition(
+        ContentDisposition.attachment().filename("vsum-project.zip").build());
+    return ResponseEntity.ok().headers(headers).body(project);
   }
 
   /**
@@ -89,10 +121,10 @@ public class VsumBuildController {
       @PathVariable Long id,
       @RequestParam(defaultValue = "0") int pageNumber,
       @RequestParam(defaultValue = "20") int pageSize) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     Pageable pageable = PageRequest.of(pageNumber, pageSize);
     return ResponseTemplateDto.<List<VsumBuildResponse>>builder()
-        .data(vsumBuildService.findAll(callerEmail, id, pageable))
+        .data(vsumBuildService.findAll(callerId, id, pageable))
         .build();
   }
 
@@ -110,9 +142,9 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<VsumBuildResponse> findById(
       KeycloakAuthentication authentication, @PathVariable Long id, @PathVariable Long buildId) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<VsumBuildResponse>builder()
-        .data(vsumBuildService.findBuild(callerEmail, id, buildId))
+        .data(vsumBuildService.findBuild(callerId, id, buildId))
         .build();
   }
 
@@ -130,8 +162,8 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseEntity<byte[]> downloadArtifact(
       KeycloakAuthentication authentication, @PathVariable Long id, @PathVariable Long buildId) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    byte[] jar = vsumBuildService.getArtifact(callerEmail, id, buildId);
+    Long callerId = authentication.getUserId();
+    byte[] jar = vsumBuildService.getArtifact(callerId, id, buildId);
 
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(APPLICATION_JAR);
@@ -156,14 +188,81 @@ public class VsumBuildController {
   @PreAuthorize("hasRole('user')")
   public ResponseEntity<byte[]> downloadBundle(
       KeycloakAuthentication authentication, @PathVariable Long id, @PathVariable Long buildId) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    byte[] jar = vsumBuildService.getArtifact(callerEmail, id, buildId);
-    byte[] bundle = vsumService.createDeploymentBundle(jar);
+    Long callerId = authentication.getUserId();
+    byte[] jar = vsumBuildService.getArtifact(callerId, id, buildId);
+    byte[] bundle = vsumDeploymentBundleService.createDeploymentBundle(jar);
 
     HttpHeaders headers = new HttpHeaders();
     headers.setContentType(APPLICATION_ZIP);
     headers.setContentDisposition(
         ContentDisposition.attachment().filename("vsum-deployment.zip").build());
     return ResponseEntity.ok().headers(headers).body(bundle);
+  }
+
+  /**
+   * Publishes the VSUM: takes a snapshot of its working copy and starts building it. Once the build
+   * succeeds, the snapshot becomes the next stable version; if it fails, no version is created and
+   * the problems are on the build. Follow the returned build with {@code GET
+   * /v1/vsums/{id}/builds/{buildId}} and download the version's JAR through its artifact endpoint.
+   *
+   * @param authentication the authenticated Keycloak principal
+   * @param id the VSUM to publish
+   * @return the build of the snapshot, with {@code 202 Accepted}
+   * @throws org.springframework.security.access.AccessDeniedException if the caller is a viewer or
+   *     not part of the VSUM
+   * @throws tools.vitruv.methodologist.exception.PublishInProgressException if an earlier publish
+   *     of the VSUM is still building
+   */
+  @PostMapping("/v1/vsums/{id}/publish")
+  @PreAuthorize("hasRole('user')")
+  public ResponseEntity<ResponseTemplateDto<VsumBuildResponse>> publish(
+      KeycloakAuthentication authentication, @PathVariable Long id) {
+    Long callerId = authentication.getUserId();
+    VsumBuildResponse build = vsumVersionService.publish(callerId, id);
+    return ResponseEntity.status(HttpStatus.ACCEPTED)
+        .body(
+            ResponseTemplateDto.<VsumBuildResponse>builder()
+                .data(build)
+                .message(VSUM_PUBLISH_STARTED)
+                .build());
+  }
+
+  /**
+   * Returns the newest stable version of the VSUM.
+   *
+   * @param authentication the authenticated Keycloak principal
+   * @param id the VSUM identifier
+   * @return the version's number, publisher, creation time and build id
+   * @throws tools.vitruv.methodologist.exception.NotFoundException if nothing has been published
+   *     yet
+   */
+  @GetMapping("/v1/vsums/{id}/versions/latest")
+  @PreAuthorize("hasRole('user')")
+  public ResponseTemplateDto<VsumVersionResponse> findLatestVersion(
+      KeycloakAuthentication authentication, @PathVariable Long id) {
+    Long callerId = authentication.getUserId();
+    return ResponseTemplateDto.<VsumVersionResponse>builder()
+        .data(vsumVersionService.findLatest(callerId, id))
+        .build();
+  }
+
+  /**
+   * Returns what the newest stable version of the VSUM looks like on the canvas, for viewing it
+   * read-only. The file ids in it refer to the version's own copies.
+   *
+   * @param authentication the authenticated Keycloak principal
+   * @param id the VSUM identifier
+   * @return the version's number, publisher, creation time, project and rule sets
+   * @throws tools.vitruv.methodologist.exception.NotFoundException if nothing has been published
+   *     yet, or the newest version was published before its content was stored
+   */
+  @GetMapping("/v1/vsums/{id}/versions/latest/content")
+  @PreAuthorize("hasRole('user')")
+  public ResponseTemplateDto<VsumVersionContentResponse> findLatestVersionContent(
+      KeycloakAuthentication authentication, @PathVariable Long id) {
+    Long callerId = authentication.getUserId();
+    return ResponseTemplateDto.<VsumVersionContentResponse>builder()
+        .data(vsumVersionService.findLatestContent(callerId, id))
+        .build();
   }
 }

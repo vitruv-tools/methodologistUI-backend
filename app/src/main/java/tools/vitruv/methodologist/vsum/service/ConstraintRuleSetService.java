@@ -1,6 +1,6 @@
 package tools.vitruv.methodologist.vsum.service;
 
-import static tools.vitruv.methodologist.messages.Error.USER_DOSE_NOT_HAVE_ACCESS;
+import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCESS;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -43,13 +43,13 @@ public class ConstraintRuleSetService {
   /**
    * Returns all rule sets for the given VSUM.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @return list of rule set responses
    */
   @Transactional(readOnly = true)
-  public List<RuleSetResponse> findAll(String callerEmail, Long vsumId) {
-    User user = resolveUser(callerEmail);
+  public List<RuleSetResponse> findAll(Long callerId, Long vsumId) {
+    User user = resolveUser(callerId);
     resolveAccessibleVsum(user, vsumId);
     return ruleSetRepository.findByVsumId(vsumId).stream().map(this::toResponse).toList();
   }
@@ -57,15 +57,15 @@ public class ConstraintRuleSetService {
   /**
    * Creates a new rule set for the given VSUM.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param request the creation request
    * @return the created rule set response
    */
   @Transactional
-  public RuleSetResponse create(String callerEmail, Long vsumId, RuleSetPostRequest request) {
-    User user = resolveUser(callerEmail);
-    Vsum vsum = resolveAccessibleVsum(user, vsumId);
+  public RuleSetResponse create(Long callerId, Long vsumId, RuleSetPostRequest request) {
+    User user = resolveUser(callerId);
+    Vsum vsum = resolveEditableVsum(user, vsumId);
 
     String content = request.oclContent() != null ? request.oclContent() : "";
     FileStorage oclFile = buildFileStorage(request.name(), content, user);
@@ -85,7 +85,7 @@ public class ConstraintRuleSetService {
   /**
    * Updates an existing rule set.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param ruleSetId the rule set ID
    * @param request the update request
@@ -93,13 +93,13 @@ public class ConstraintRuleSetService {
    */
   @Transactional
   public RuleSetResponse update(
-      String callerEmail, Long vsumId, Long ruleSetId, RuleSetPutRequest request) {
-    final User user = resolveUser(callerEmail);
-    resolveAccessibleVsum(user, vsumId);
+      Long callerId, Long vsumId, Long ruleSetId, RuleSetPutRequest request) {
+    final User user = resolveUser(callerId);
+    resolveEditableVsum(user, vsumId);
     ConstraintRuleSet ruleSet =
         ruleSetRepository
             .findByIdAndVsumId(ruleSetId, vsumId)
-            .orElseThrow(() -> new NotFoundException("RuleSet not found"));
+            .orElseThrow(() -> new NotFoundException("RuleSet"));
 
     ruleSet.setName(request.name());
     if (request.color() != null) {
@@ -108,8 +108,12 @@ public class ConstraintRuleSetService {
     ruleSet.setDescription(request.description());
 
     String content = request.oclContent() != null ? request.oclContent() : "";
-    FileStorage oclFile = buildFileStorage(request.name(), content, user);
-    ruleSet.setOclFile(oclFile);
+    if (ruleSet.getOclFile() == null) {
+      ruleSet.setOclFile(buildFileStorage(request.name(), content, user));
+    } else {
+      // changed in place: replacing it deletes the old file, which fails for concurrent updates
+      fillFileStorage(ruleSet.getOclFile(), request.name(), content, user);
+    }
 
     return toResponse(ruleSetRepository.save(ruleSet));
   }
@@ -117,18 +121,18 @@ public class ConstraintRuleSetService {
   /**
    * Deletes a rule set by ID.
    *
-   * @param callerEmail email of the authenticated user
+   * @param callerId ID of the authenticated user
    * @param vsumId the VSUM ID
    * @param ruleSetId the rule set ID to delete
    */
   @Transactional
-  public void delete(String callerEmail, Long vsumId, Long ruleSetId) {
-    User user = resolveUser(callerEmail);
-    resolveAccessibleVsum(user, vsumId);
+  public void delete(Long callerId, Long vsumId, Long ruleSetId) {
+    User user = resolveUser(callerId);
+    resolveEditableVsum(user, vsumId);
     ConstraintRuleSet ruleSet =
         ruleSetRepository
             .findByIdAndVsumId(ruleSetId, vsumId)
-            .orElseThrow(() -> new NotFoundException("RuleSet not found"));
+            .orElseThrow(() -> new NotFoundException("RuleSet"));
     ruleSetRepository.delete(ruleSet);
   }
 
@@ -151,17 +155,20 @@ public class ConstraintRuleSetService {
   }
 
   private FileStorage buildFileStorage(String ruleSetName, String content, User user) {
+    FileStorage file = new FileStorage();
+    fillFileStorage(file, ruleSetName, content, user);
+    return file;
+  }
+
+  private void fillFileStorage(FileStorage file, String ruleSetName, String content, User user) {
     byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
-    String filename = toSafeFilename(ruleSetName) + ".ocl";
-    return FileStorage.builder()
-        .filename(filename)
-        .type(FileEnumType.OCL)
-        .contentType("text/plain")
-        .sizeBytes(bytes.length)
-        .sha256(sha256(bytes))
-        .data(bytes)
-        .user(user)
-        .build();
+    file.setFilename(toSafeFilename(ruleSetName) + ".ocl");
+    file.setType(FileEnumType.OCL);
+    file.setContentType("text/plain");
+    file.setSizeBytes(bytes.length);
+    file.setSha256(sha256(bytes));
+    file.setData(bytes);
+    file.setUser(user);
   }
 
   private String toSafeFilename(String name) {
@@ -177,22 +184,41 @@ public class ConstraintRuleSetService {
     }
   }
 
-  private User resolveUser(String email) {
+  private User resolveUser(Long callerId) {
     return userRepository
-        .findByEmailIgnoreCaseAndRemovedAtIsNull(email)
+        .findByIdAndRemovedAtIsNull(callerId)
         .orElseThrow(UnauthorizedException::new);
   }
 
   private Vsum resolveAccessibleVsum(User user, Long vsumId) {
-    Vsum vsum =
-        vsumRepository
-            .findByIdAndRemovedAtIsNull(vsumId)
-            .orElseThrow(() -> new NotFoundException("VSUM not found"));
-    if (vsum.getVsumUsers() == null
-        || vsum.getVsumUsers().stream().noneMatch(vsumUser -> belongsToUser(vsumUser, user))) {
-      throw new AccessDeniedException(USER_DOSE_NOT_HAVE_ACCESS);
+    Vsum vsum = findVsum(vsumId);
+    findMembership(vsum, user);
+    return vsum;
+  }
+
+  /** Like {@link #resolveAccessibleVsum}, but also rejects read-only members. */
+  private Vsum resolveEditableVsum(User user, Long vsumId) {
+    Vsum vsum = findVsum(vsumId);
+    if (!findMembership(vsum, user).getRole().canWrite()) {
+      throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
     }
     return vsum;
+  }
+
+  private Vsum findVsum(Long vsumId) {
+    return vsumRepository
+        .findByIdAndRemovedAtIsNull(vsumId)
+        .orElseThrow(() -> new NotFoundException("VSUM"));
+  }
+
+  private VsumUser findMembership(Vsum vsum, User user) {
+    if (vsum.getVsumUsers() == null) {
+      throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
+    }
+    return vsum.getVsumUsers().stream()
+        .filter(vsumUser -> belongsToUser(vsumUser, user))
+        .findFirst()
+        .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
   }
 
   private boolean belongsToUser(VsumUser vsumUser, User user) {

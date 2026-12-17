@@ -35,6 +35,15 @@ public interface UserRepository extends JpaRepository<User, Long> {
   Optional<User> findByEmailIgnoreCase(String email);
 
   /**
+   * Checks whether a user with the given username exists, ignoring case sensitivity. Removed users
+   * count too, since Keycloak keeps their accounts.
+   *
+   * @param username the username to search for
+   * @return {@code true} if a user with this username exists
+   */
+  boolean existsByUsernameIgnoreCase(String username);
+
+  /**
    * Retrieves a non-deleted user by their email address, ignoring case sensitivity. Only returns
    * users where removedAt is null.
    *
@@ -44,43 +53,42 @@ public interface UserRepository extends JpaRepository<User, Long> {
   Optional<User> findByEmailIgnoreCaseAndRemovedAtIsNull(String email);
 
   /**
-   * Finds a user by email (case-insensitive) who is not deleted and is not yet verified.
+   * Finds a user by ID who is not deleted and is not yet verified.
    *
    * <p>Intended for email verification flows: the user must be unverified (verified = false) and
    * not soft-deleted (removedAt is null) to match.
    *
-   * @param email the email to search for (case-insensitive)
+   * @param id the ID of the user
    * @return an {@link java.util.Optional} containing the user if found and matching the criteria,
    *     otherwise empty
    */
-  Optional<User> findByEmailIgnoreCaseAndRemovedAtIsNullAndVerifiedIsFalse(String email);
+  Optional<User> findByIdAndRemovedAtIsNullAndVerifiedIsFalse(Long id);
 
   /**
-   * Retrieves a paginated list of users, excluding the user with the specified email.
+   * Retrieves a paginated list of users, excluding the caller.
    *
    * <p>Results are ordered by first name, last name, and email (all case-insensitive).
    *
-   * @param callerEmail the email address to exclude from the results (case-insensitive)
+   * @param callerId the ID of the caller to exclude from the results
    * @param pageable the pagination and sorting information
-   * @return a list of users excluding the specified email, ordered by name and email
+   * @return a list of users excluding the caller, ordered by name and email
    */
   @Query(
       """
       SELECT u FROM User u
-      WHERE lower(u.email) <> lower(:callerEmail)
+      WHERE u.id <> :callerId
       ORDER BY lower(COALESCE(u.firstName,'')), lower(COALESCE(u.lastName,'')), lower(u.email)
       """)
-  List<User> findAllExcludingEmailOrderByName(
-      @Param("callerEmail") String callerEmail, Pageable pageable);
+  List<User> findAllExcludingCallerOrderByName(@Param("callerId") Long callerId, Pageable pageable);
 
   /**
    * Searches for users whose email, first name, or last name contains the specified query
-   * parameter, excluding the user with the given email address.
+   * parameter, excluding the caller.
    *
    * <p>All comparisons are case-insensitive. Results are ordered by first name, last name, and
    * email.
    *
-   * @param callerEmail the email address to exclude from the results (case-insensitive)
+   * @param callerId the ID of the caller to exclude from the results
    * @param queryParam the search term to match against email, first name, or last name
    *     (case-insensitive, partial match)
    * @param pageable pagination and sorting information
@@ -89,7 +97,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
   @Query(
       """
       SELECT u FROM User u
-      WHERE lower(u.email) <> lower(:callerEmail)
+      WHERE u.id <> :callerId
         AND (
              lower(u.email) LIKE lower(concat('%', :queryParam, '%'))
           OR lower(COALESCE(u.firstName,'')) LIKE lower(concat('%', :queryParam, '%'))
@@ -98,16 +106,41 @@ public interface UserRepository extends JpaRepository<User, Long> {
       ORDER BY lower(COALESCE(u.firstName,'')), lower(COALESCE(u.lastName,'')), lower(u.email)
       """)
   List<User> searchByNameOrEmailExcludingCaller(
-      @Param("callerEmail") String callerEmail,
-      @Param("queryParam") String queryParam,
-      Pageable pageable);
+      @Param("callerId") Long callerId, @Param("queryParam") String queryParam, Pageable pageable);
 
   /**
-   * Finds a non-deleted user by username, ignoring case.
+   * Finds a non-deleted user by Keycloak's ID, the {@code sub} claim of their tokens.
    *
-   * @param email the username to search for (case-insensitive)
+   * @param keycloakId Keycloak's ID of the user
    * @return an {@link java.util.Optional} containing the user if found and not removed, otherwise
    *     empty
    */
-  Optional<User> findByUsernameIgnoreCaseAndRemovedAtIsNull(String email);
+  Optional<User> findByKeycloakIdAndRemovedAtIsNull(String keycloakId);
+
+  /**
+   * Checks whether a non-deleted user has Keycloak's ID.
+   *
+   * @param keycloakId Keycloak's ID of the user
+   * @return {@code true} if a user that is not removed has the ID
+   */
+  boolean existsByKeycloakIdAndRemovedAtIsNull(String keycloakId);
+
+  /**
+   * Finds a non-deleted user without Keycloak's ID by username, ignoring case. Such a row was
+   * created before users were matched by that ID, or by sign-up. If there are several, e.g. created
+   * by two first requests at the same time, the oldest is returned.
+   *
+   * @param username the username to search for (case-insensitive)
+   * @return an {@link java.util.Optional} containing the oldest matching user, otherwise empty
+   */
+  @Query(
+      """
+      SELECT u FROM User u
+      WHERE lower(u.username) = lower(:username)
+        AND u.keycloakId IS NULL
+        AND u.removedAt IS NULL
+      ORDER BY u.id
+      LIMIT 1
+      """)
+  Optional<User> findOldestWithoutKeycloakIdByUsername(@Param("username") String username);
 }

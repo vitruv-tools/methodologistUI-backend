@@ -43,15 +43,37 @@ public class KeycloakAuthentication extends JwtAuthenticationToken implements Se
   private final transient ParsedToken parsedToken;
 
   /**
-   * Constructs a new {@code KeycloakAuthentication} by parsing JWT claims into a {@link
-   * KeycloakAuthentication.ParsedToken}.
+   * ID of the caller's row in {@code usr}, found by the token's {@code sub} claim when the request
+   * was authenticated. {@code null} for the collaboration server's service account, which is not a
+   * platform user.
+   */
+  private final Long userId;
+
+  /**
+   * Constructs a new {@code KeycloakAuthentication} without a platform user, by parsing JWT claims
+   * into a {@link KeycloakAuthentication.ParsedToken}.
    *
    * @param jwt the JWT token containing claims
    * @param authorities the granted authorities for the authenticated user
    */
   public KeycloakAuthentication(Jwt jwt, Collection<? extends GrantedAuthority> authorities) {
+    this(jwt, authorities, null);
+  }
+
+  /**
+   * Constructs a new {@code KeycloakAuthentication} by parsing JWT claims into a {@link
+   * KeycloakAuthentication.ParsedToken}.
+   *
+   * @param jwt the JWT token containing claims
+   * @param authorities the granted authorities for the authenticated user
+   * @param userId the ID of the caller's row in {@code usr}, or {@code null} if the token does not
+   *     belong to a platform user
+   */
+  public KeycloakAuthentication(
+      Jwt jwt, Collection<? extends GrantedAuthority> authorities, Long userId) {
     super(Objects.requireNonNull(jwt, "jwt must not be null"), emptyIfNull(authorities));
     this.parsedToken = MAPPER.convertValue(getToken().getClaims(), ParsedToken.class);
+    this.userId = userId;
   }
 
   private static Collection<? extends GrantedAuthority> emptyIfNull(

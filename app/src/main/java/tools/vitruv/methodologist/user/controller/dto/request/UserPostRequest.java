@@ -24,6 +24,10 @@ import tools.vitruv.methodologist.user.RoleType;
 @NoArgsConstructor
 public class UserPostRequest {
 
+  /** Message for a username with characters Keycloak does not accept, e.g. a space. */
+  public static final String USERNAME_RULE_MESSAGE =
+      "Username can only contain letters, numbers and . _ - @ (no spaces).";
+
   @Email @NotNull private String email;
 
   @NotNull @Builder.Default private RoleType roleType = RoleType.USER;
@@ -31,6 +35,7 @@ public class UserPostRequest {
   @NotNull
   @NotBlank
   @Size(min = 4, message = "Username must be at least 4 characters long.")
+  @Pattern(regexp = "^[A-Za-z0-9._@-]+$", message = USERNAME_RULE_MESSAGE)
   private String username;
 
   @NotNull @NotBlank private String firstName;

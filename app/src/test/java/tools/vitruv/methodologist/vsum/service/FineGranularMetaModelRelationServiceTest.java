@@ -3,6 +3,7 @@ package tools.vitruv.methodologist.vsum.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
@@ -17,8 +18,9 @@ import static tools.vitruv.methodologist.messages.Error.FINE_GRANULAR_RELATION_U
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -67,7 +69,7 @@ class FineGranularMetaModelRelationServiceTest {
 
   @Test
   void update_syncsFineGranularCreateUpdateDelete_andHistoryOnce() {
-    String callerEmail = "u@ex.com";
+    final Long callerId = 7L;
     AtomicInteger historyCalls = new AtomicInteger();
     MemoizedSupplier<Boolean> historySupplier =
         new MemoizedSupplier<>(
@@ -108,20 +110,24 @@ class FineGranularMetaModelRelationServiceTest {
     requestToRelation.put(requestB, relationB);
 
     doNothing().when(service).delete(anyList());
-    doNothing().when(service).create(eq(callerEmail), anyMap());
-    doNothing().when(service).update(eq(callerEmail), anyMap());
+    doNothing().when(service).createOrUpdate(eq(callerId), anyMap(), anyBoolean(), any());
 
-    service.update(callerEmail, requestToRelation, historySupplier);
+    service.update(
+        callerId, requestToRelation, historySupplier, ReactionFileAccess.UPLOADED_BY_EDITORS);
 
-    verify(service).create(eq(callerEmail), eq(Map.of(createReq, relationA)));
-    verify(service).update(eq(callerEmail), eq(Map.of(updateReq, relationA)));
-    verify(service, times(1)).delete(eq(java.util.List.of(existingRemove)));
+    verify(service)
+        .createOrUpdate(
+            callerId, Map.of(createReq, relationA), false, ReactionFileAccess.UPLOADED_BY_EDITORS);
+    verify(service)
+        .createOrUpdate(
+            callerId, Map.of(updateReq, relationA), true, ReactionFileAccess.UPLOADED_BY_EDITORS);
+    verify(service, times(1)).delete(List.of(existingRemove));
     assertThat(historyCalls.get()).isEqualTo(1);
   }
 
   @Test
   void update_noFineGranularDelta_noHistory_andNoCrudCalls() {
-    String callerEmail = "u@ex.com";
+    final Long callerId = 7L;
     AtomicInteger historyCalls = new AtomicInteger();
     MemoizedSupplier<Boolean> historySupplier =
         new MemoizedSupplier<>(
@@ -143,11 +149,11 @@ class FineGranularMetaModelRelationServiceTest {
     Map<MetaModelRelationRequest, MetaModelRelation> requestToRelation = new HashMap<>();
     requestToRelation.put(request, relation);
 
-    service.update(callerEmail, requestToRelation, historySupplier);
+    service.update(
+        callerId, requestToRelation, historySupplier, ReactionFileAccess.UPLOADED_BY_EDITORS);
 
     verify(service, never()).delete(anyList());
-    verify(service, never()).create(eq(callerEmail), anyMap());
-    verify(service, never()).update(eq(callerEmail), anyMap());
+    verify(service, never()).createOrUpdate(eq(callerId), anyMap(), anyBoolean(), any());
     assertThat(historyCalls.get()).isEqualTo(0);
     assertThat(relation.getFineGranularMetaModelRelationSet()).containsExactly(existing);
   }
@@ -158,9 +164,10 @@ class FineGranularMetaModelRelationServiceTest {
     FileStorage file = file(14L);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(null, "Component", "Class", 14L, null);
-    when(fileStorageRepository.findById(14L)).thenReturn(Optional.of(file));
+    when(fileStorageRepository.findAttachableReactionFiles(eq(Set.of(14L)), eq(7L), any()))
+        .thenReturn(List.of(file));
 
-    service.create("u@ex.com", Map.of(request, relation));
+    service.create(7L, Map.of(request, relation), ReactionFileAccess.UPLOADED_BY_CALLER);
 
     verify(lowCodeReactionService, never()).generateAndSaveReaction(any(), any(), any());
     verify(fineGranularMetaModelRelationRepository).saveAll(anyList());
@@ -177,12 +184,12 @@ class FineGranularMetaModelRelationServiceTest {
     CreateCorrespondingRootOnInsertRootRequest template = templateRequest(false);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(null, "Component", "Class", null, template);
-    when(lowCodeReactionService.generateAndSaveReaction(eq("u@ex.com"), eq(template), isNull()))
+    when(lowCodeReactionService.generateAndSaveReaction(eq(7L), eq(template), isNull()))
         .thenReturn(generated);
 
-    service.create("u@ex.com", Map.of(request, relation));
+    service.create(7L, Map.of(request, relation), ReactionFileAccess.UPLOADED_BY_CALLER);
 
-    verify(lowCodeReactionService).generateAndSaveReaction("u@ex.com", template, null);
+    verify(lowCodeReactionService).generateAndSaveReaction(7L, template, null);
     assertThat(template.isRegenerate()).isFalse();
     FineGranularMetaModelRelation saved =
         relation.getFineGranularMetaModelRelationSet().iterator().next();
@@ -197,8 +204,10 @@ class FineGranularMetaModelRelationServiceTest {
     MetaModelRelation relation = relation(10L, 20L);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(null, "Component", "Class", null, null);
+    Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requests =
+        Map.of(request, relation);
 
-    assertThatThrownBy(() -> service.create("u@ex.com", Map.of(request, relation)))
+    assertThatThrownBy(() -> service.create(7L, requests, ReactionFileAccess.UPLOADED_BY_CALLER))
         .isInstanceOf(NoTemplateProvidedException.class);
     verify(fineGranularMetaModelRelationRepository, never()).saveAll(anyList());
   }
@@ -208,10 +217,65 @@ class FineGranularMetaModelRelationServiceTest {
     MetaModelRelation relation = relation(10L, 20L);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(1L, "A", "B", 11L, null);
+    Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requests =
+        Map.of(request, relation);
 
-    assertThatThrownBy(() -> service.create("u@ex.com", Map.of(request, relation)))
+    assertThatThrownBy(() -> service.create(7L, requests, ReactionFileAccess.UPLOADED_BY_CALLER))
         .isInstanceOf(MetaModelRelationCreationException.class)
         .hasMessageContaining(FINE_GRANULAR_RELATION_UPDATE_NOT_ALLOWED_ERROR);
+  }
+
+  @Test
+  void create_attachesReactionFileOfAnEditor_whenEditorsFilesAreAllowed() {
+    MetaModelRelation relation = relation(10L, 20L);
+    FileStorage file = file(14L);
+    FineGranularMetaModelRelationRequest request =
+        new FineGranularMetaModelRelationRequest(null, "Component", "Class", 14L, null);
+    when(fileStorageRepository.findReactionFilesAttachableByEditors(
+            Set.of(14L), relation.getVsum()))
+        .thenReturn(List.of(file));
+
+    service.create(7L, Map.of(request, relation), ReactionFileAccess.UPLOADED_BY_EDITORS);
+
+    verify(fileStorageRepository, never()).findAttachableReactionFiles(any(), any(), any());
+    assertThat(relation.getFineGranularMetaModelRelationSet())
+        .singleElement()
+        .extracting(FineGranularMetaModelRelation::getReactionFileStorage)
+        .isSameAs(file);
+  }
+
+  @Test
+  void create_throwsNotFound_whenReactionFileNotAttachableByEditors() {
+    MetaModelRelation relation = relation(10L, 20L);
+    FineGranularMetaModelRelationRequest request =
+        new FineGranularMetaModelRelationRequest(null, "Component", "Class", 14L, null);
+    when(fileStorageRepository.findReactionFilesAttachableByEditors(
+            Set.of(14L), relation.getVsum()))
+        .thenReturn(List.of());
+    Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requests =
+        Map.of(request, relation);
+
+    assertThatThrownBy(() -> service.create(7L, requests, ReactionFileAccess.UPLOADED_BY_EDITORS))
+        .isInstanceOf(NotFoundException.class);
+
+    verify(fineGranularMetaModelRelationRepository, never()).saveAll(anyList());
+  }
+
+  @Test
+  void create_throwsNotFound_whenReactionFileNotAttachableByCaller() {
+    MetaModelRelation relation = relation(10L, 20L);
+    FineGranularMetaModelRelationRequest request =
+        new FineGranularMetaModelRelationRequest(null, "Component", "Class", 14L, null);
+    when(fileStorageRepository.findAttachableReactionFiles(eq(Set.of(14L)), eq(7L), any()))
+        .thenReturn(List.of());
+    Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requests =
+        Map.of(request, relation);
+
+    assertThatThrownBy(() -> service.create(7L, requests, ReactionFileAccess.UPLOADED_BY_CALLER))
+        .isInstanceOf(NotFoundException.class);
+
+    verify(fineGranularMetaModelRelationRepository, never()).saveAll(anyList());
+    assertThat(relation.getFineGranularMetaModelRelationSet()).isEmpty();
   }
 
   @Test
@@ -224,13 +288,14 @@ class FineGranularMetaModelRelationServiceTest {
     CreateCorrespondingRootOnInsertRootRequest template = templateRequest(true);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(3L, "A", "B", 13L, template);
-    when(fileStorageRepository.findById(13L)).thenReturn(Optional.of(existingFile));
-    when(lowCodeReactionService.generateAndSaveReaction("u@ex.com", template, existingFile))
+    when(fileStorageRepository.findAttachableReactionFiles(eq(Set.of(13L)), eq(7L), any()))
+        .thenReturn(List.of(existingFile));
+    when(lowCodeReactionService.generateAndSaveReaction(7L, template, existingFile))
         .thenReturn(regenerated);
 
-    service.update("u@ex.com", Map.of(request, relation));
+    service.update(7L, Map.of(request, relation), ReactionFileAccess.UPLOADED_BY_CALLER);
 
-    verify(lowCodeReactionService).generateAndSaveReaction("u@ex.com", template, existingFile);
+    verify(lowCodeReactionService).generateAndSaveReaction(7L, template, existingFile);
     assertThat(template.isRegenerate()).isFalse();
     assertThat(relation.getFineGranularMetaModelRelationSet())
         .singleElement()
@@ -246,9 +311,10 @@ class FineGranularMetaModelRelationServiceTest {
     FileStorage existingFile = existing.getReactionFileStorage();
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(3L, "A", "B", 13L, null);
-    when(fileStorageRepository.findById(13L)).thenReturn(Optional.of(existingFile));
+    when(fileStorageRepository.findAttachableReactionFiles(eq(Set.of(13L)), eq(7L), any()))
+        .thenReturn(List.of(existingFile));
 
-    service.update("u@ex.com", Map.of(request, relation));
+    service.update(7L, Map.of(request, relation), ReactionFileAccess.UPLOADED_BY_CALLER);
 
     verify(lowCodeReactionService, never()).generateAndSaveReaction(any(), any(), any());
     assertThat(relation.getFineGranularMetaModelRelationSet())
@@ -262,14 +328,16 @@ class FineGranularMetaModelRelationServiceTest {
     MetaModelRelation relation = relation(10L, 20L);
     FineGranularMetaModelRelationRequest request =
         new FineGranularMetaModelRelationRequest(99L, "A", "B", 13L, null);
+    Map<FineGranularMetaModelRelationRequest, MetaModelRelation> requests =
+        Map.of(request, relation);
 
-    assertThatThrownBy(() -> service.update("u@ex.com", Map.of(request, relation)))
+    assertThatThrownBy(() -> service.update(7L, requests, ReactionFileAccess.UPLOADED_BY_CALLER))
         .isInstanceOf(NotFoundException.class);
   }
 
   @Test
   void create_doesNothing_whenRequestMapEmpty() {
-    service.create("u@ex.com", Map.of());
+    service.create(7L, Map.of(), ReactionFileAccess.UPLOADED_BY_CALLER);
     verify(fineGranularMetaModelRelationRepository, never()).saveAll(anyList());
   }
 

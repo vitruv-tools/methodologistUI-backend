@@ -1,6 +1,5 @@
 package tools.vitruv.methodologist.vsum.controller;
 
-import static tools.vitruv.methodologist.messages.Message.VSUM_BUILD_WAS_SUCCESSFULLY;
 import static tools.vitruv.methodologist.messages.Message.VSUM_CREATED_SUCCESSFULLY;
 import static tools.vitruv.methodologist.messages.Message.VSUM_DELETED_PERMANENTLY_SUCCESSFULLY;
 import static tools.vitruv.methodologist.messages.Message.VSUM_RECOVERY_WAS_SUCCESSFULLY;
@@ -12,10 +11,6 @@ import java.util.List;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -46,12 +41,10 @@ import tools.vitruv.methodologist.vsum.service.VsumService;
 @RequestMapping("/api/")
 @Validated
 public class VsumController {
-  private static final MediaType APPLICATION_ZIP = MediaType.parseMediaType("application/zip");
-
   private final VsumService vsumService;
 
   /**
-   * Constructs a new VSUM controller with the required service dependency.
+   * Constructs a new VSUM controller with the required service dependencies.
    *
    * @param vsumService the service component for VSUM operations
    */
@@ -70,8 +63,8 @@ public class VsumController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> create(
       KeycloakAuthentication authentication, @Valid @RequestBody VsumPostRequest vsumPostRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumService.create(callerEmail, vsumPostRequest);
+    Long callerId = authentication.getUserId();
+    vsumService.create(callerId, vsumPostRequest);
     return ResponseTemplateDto.<Void>builder().message(VSUM_CREATED_SUCCESSFULLY).build();
   }
 
@@ -86,9 +79,9 @@ public class VsumController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<VsumResponse> findById(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<VsumResponse>builder()
-        .data(vsumService.findById(callerEmail, id))
+        .data(vsumService.findById(callerId, id))
         .build();
   }
 
@@ -106,8 +99,8 @@ public class VsumController {
       KeycloakAuthentication authentication,
       @PathVariable Long id,
       @Valid @RequestBody VsumPutRequest vsumPutRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    VsumResponse vsumResponse = vsumService.update(callerEmail, id, vsumPutRequest);
+    Long callerId = authentication.getUserId();
+    VsumResponse vsumResponse = vsumService.update(callerId, id, vsumPutRequest);
     return ResponseTemplateDto.<VsumResponse>builder()
         .data(vsumResponse)
         .message(VSUM_UPDATED_SUCCESSFULLY)
@@ -128,8 +121,8 @@ public class VsumController {
       KeycloakAuthentication authentication,
       @PathVariable Long id,
       @Valid @RequestBody VsumSyncChangesPutRequest vsumSyncChangesPutRequest) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumService.update(callerEmail, id, vsumSyncChangesPutRequest);
+    Long callerId = authentication.getUserId();
+    vsumService.update(callerId, id, vsumSyncChangesPutRequest);
     return ResponseTemplateDto.<Void>builder().message(VSUM_UPDATED_SUCCESSFULLY).build();
   }
 
@@ -149,8 +142,8 @@ public class VsumController {
       @PathVariable Long vsumId,
       @PathVariable Long metaModelId,
       @Valid @RequestBody VsumMetaModelNamePutRequest request) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumService.updateMetaModelName(callerEmail, vsumId, metaModelId, request.name());
+    Long callerId = authentication.getUserId();
+    vsumService.updateMetaModelName(callerId, vsumId, metaModelId, request.name());
     return ResponseTemplateDto.<Void>builder().message(VSUM_UPDATED_SUCCESSFULLY).build();
   }
 
@@ -171,8 +164,8 @@ public class VsumController {
       @PathVariable Long vsumId,
       @PathVariable Long metaModelId,
       @Valid @RequestBody VsumMetaModelEcorePutRequest request) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumService.updateMetaModelEcore(callerEmail, vsumId, metaModelId, request.ecore());
+    Long callerId = authentication.getUserId();
+    vsumService.updateMetaModelEcore(callerId, vsumId, metaModelId, request.ecore());
     return ResponseTemplateDto.<Void>builder().message(VSUM_UPDATED_SUCCESSFULLY).build();
   }
 
@@ -187,8 +180,8 @@ public class VsumController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> remove(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumService.remove(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    vsumService.remove(callerId, id);
     return ResponseTemplateDto.<Void>builder().message(VSUM_REMOVED_SUCCESSFULLY).build();
   }
 
@@ -206,8 +199,8 @@ public class VsumController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> deletePermanently(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumService.deletePermanently(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    vsumService.deletePermanently(callerId, id);
     return ResponseTemplateDto.<Void>builder()
         .message(VSUM_DELETED_PERMANENTLY_SUCCESSFULLY)
         .build();
@@ -217,10 +210,10 @@ public class VsumController {
    * Retrieves all {@link tools.vitruv.methodologist.vsum.model.Vsum} records that belong to the
    * currently authenticated user.
    *
-   * <p>The user's email is resolved from the provided {@link KeycloakAuthentication} token and used
-   * to query associated VSUMs.
+   * <p>The caller's ID is taken from the provided {@link KeycloakAuthentication} token and used to
+   * query associated VSUMs.
    *
-   * @param authentication the Keycloak authentication containing the caller's email
+   * @param authentication the Keycloak authentication containing the caller's ID
    * @return a {@link ResponseTemplateDto} wrapping a list of {@link VsumResponse} objects
    */
   @GetMapping("/v1/vsums/find-all")
@@ -230,18 +223,18 @@ public class VsumController {
       @RequestParam(required = false) String name,
       @RequestParam(defaultValue = "0") int pageNumber,
       @RequestParam(defaultValue = "50") int pageSize) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     Pageable pageable = PageRequest.of(pageNumber, pageSize, Sort.by("id").descending());
     return ResponseTemplateDto.<List<VsumResponse>>builder()
-        .data(vsumService.findAllByUser(callerEmail, name, pageable))
+        .data(vsumService.findAllByUser(callerId, name, pageable))
         .build();
   }
 
   /**
    * Retrieves removed VSUMs owned by the authenticated user and returns them as a paginated list.
    *
-   * <p>The caller's email is resolved from the provided {@link KeycloakAuthentication} token and
-   * used to fetch VSUMs whose {@code removedAt} timestamp is not {@code null}.
+   * <p>The caller's ID is taken from the provided {@link KeycloakAuthentication} token and used to
+   * fetch VSUMs whose {@code removedAt} timestamp is not {@code null}.
    *
    * @param authentication the Keycloak authentication containing the caller's identity
    * @param pageNumber zero-based page index (default 0)
@@ -255,10 +248,10 @@ public class VsumController {
       KeycloakAuthentication authentication,
       @RequestParam(defaultValue = "0") int pageNumber,
       @RequestParam(defaultValue = "50") int pageSize) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     Pageable pageable = PageRequest.of(pageNumber, pageSize, Sort.by("id").descending());
     return ResponseTemplateDto.<List<VsumResponse>>builder()
-        .data(vsumService.findAllRemoved(callerEmail, pageable))
+        .data(vsumService.findAllRemoved(callerId, pageable))
         .build();
   }
 
@@ -270,7 +263,7 @@ public class VsumController {
    * <p>The VSUM is looked up by its identifier, ensuring it belongs to the user identified by the
    * provided {@link KeycloakAuthentication}.
    *
-   * @param authentication the Keycloak authentication containing the caller's email
+   * @param authentication the Keycloak authentication containing the caller's ID
    * @param id the identifier of the VSUM to retrieve
    * @return a {@link ResponseTemplateDto} wrapping the detailed {@link VsumMetaModelResponse}
    */
@@ -278,9 +271,9 @@ public class VsumController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<VsumMetaModelResponse> findVsumWithDetails(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
+    Long callerId = authentication.getUserId();
     return ResponseTemplateDto.<VsumMetaModelResponse>builder()
-        .data(vsumService.findVsumWithDetails(callerEmail, id))
+        .data(vsumService.findVsumWithDetails(callerId, id))
         .build();
   }
 
@@ -299,99 +292,8 @@ public class VsumController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> recovery(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumService.recovery(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    vsumService.recovery(callerId, id);
     return ResponseTemplateDto.<Void>builder().message(VSUM_RECOVERY_WAS_SUCCESSFULLY).build();
-  }
-
-  /**
-   * Triggers the VSUM build process for the given VSUM.
-   *
-   * <p>This endpoint validates the caller's access to the VSUM and starts the Vitruv build
-   * pipeline. The build is executed synchronously and will fail fast if the configuration or CLI
-   * execution is invalid.
-   *
-   * <p>No build artifact is returned by this endpoint. Use {@code GET
-   * /v1/vsums/{id}/build/artifact} to download the generated build output.
-   *
-   * @param authentication the authenticated Keycloak principal
-   * @param id the identifier of the VSUM to build
-   * @return a response indicating that the build completed successfully
-   * @throws AccessDeniedException if the caller has no access to the VSUM
-   * @throws VsumBuildingException if the build fails
-   * @deprecated builds are asynchronous now; use {@code POST /v1/vsums/{id}/builds} and poll the
-   *     returned build (see {@link VsumBuildController}). This endpoint blocks until the build
-   *     finishes and is kept for existing clients.
-   */
-  @Deprecated(since = "334")
-  @GetMapping("/v1/vsums/{id}/build/check")
-  @PreAuthorize("hasRole('user')")
-  public ResponseTemplateDto<Void> buildOrThrow(
-      KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    vsumService.getJarfat(callerEmail, id);
-    return ResponseTemplateDto.<Void>builder().message(VSUM_BUILD_WAS_SUCCESSFULLY).build();
-  }
-
-  /**
-   * Builds the VSUM via the setup-service and returns the generated fat JAR as a downloadable file.
-   *
-   * @param authentication the authenticated Keycloak principal
-   * @param id the identifier of the VSUM to build
-   * @return the VSUM fat JAR build artifact
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the setup-service call
-   *     fails
-   * @deprecated builds are asynchronous now; use {@code POST /v1/vsums/{id}/builds} and download
-   *     {@code /builds/{buildId}/artifact} (see {@link VsumBuildController}). This endpoint blocks
-   *     until the build finishes and is kept for existing clients.
-   */
-  @Deprecated(since = "334")
-  @GetMapping("/v1/vsums/{id}/build/artifact")
-  public ResponseEntity<byte[]> buildAndDownload(
-      KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-
-    byte[] jar = vsumService.getJarfat(callerEmail, id);
-
-    HttpHeaders headers = new HttpHeaders();
-    headers.setContentType(MediaType.APPLICATION_OCTET_STREAM);
-    headers.setContentDisposition(ContentDisposition.attachment().filename("vsum.jar").build());
-
-    return ResponseEntity.ok().headers(headers).body(jar);
-  }
-
-  /**
-   * Builds the VSUM and returns a ready-to-run deployment bundle as a downloadable ZIP archive.
-   *
-   * <p>The archive contains the generated fat JAR together with the launcher scripts and
-   * documentation of the {@code deployment} resource package, so that the user can start the
-   * application locally right after extracting it.
-   *
-   * @param authentication the authenticated Keycloak principal
-   * @param id the identifier of the VSUM to build
-   * @return the deployment bundle as a ZIP archive
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the setup-service call
-   *     fails
-   * @throws tools.vitruv.methodologist.exception.BuildArtifactCreationException if the archive
-   *     cannot be assembled
-   * @deprecated builds are asynchronous now; use {@code POST /v1/vsums/{id}/builds} and download
-   *     {@code /builds/{buildId}/bundle} (see {@link VsumBuildController}). This endpoint blocks
-   *     until the build finishes and is kept for existing clients.
-   */
-  @Deprecated(since = "334")
-  @GetMapping("/v1/vsums/{id}/build/bundle")
-  @PreAuthorize("hasRole('user')")
-  public ResponseEntity<byte[]> buildAndDownloadBundle(
-      KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-
-    byte[] bundle = vsumService.createDeploymentBundle(callerEmail, id);
-
-    HttpHeaders headers = new HttpHeaders();
-    headers.setContentType(APPLICATION_ZIP);
-    headers.setContentDisposition(
-        ContentDisposition.attachment().filename("vsum-deployment.zip").build());
-
-    return ResponseEntity.ok().headers(headers).body(bundle);
   }
 }

@@ -6,6 +6,7 @@ import static tools.vitruv.methodologist.messages.Message.FILE_UPLOADED_SUCCESSF
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
+import java.io.IOException;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -69,8 +70,8 @@ public class FileStorageController {
           MultipartFile file,
       @PathVariable FileEnumType type)
       throws Exception {
-    String email = authentication.getParsedToken().getEmail();
-    FileStorageResponse response = fileStorageService.storeFile(email, file, type);
+    Long callerId = authentication.getUserId();
+    FileStorageResponse response = fileStorageService.storeFile(callerId, file, type);
 
     return ResponseTemplateDto.<FileStorageResponse>builder()
         .data(response)
@@ -107,8 +108,8 @@ public class FileStorageController {
           MultipartFile file,
       @PathVariable Long id)
       throws Exception {
-    String email = authentication.getParsedToken().getEmail();
-    FileStorageResponse response = fileStorageService.updateFile(email, id, file);
+    Long callerId = authentication.getUserId();
+    FileStorageResponse response = fileStorageService.updateFile(callerId, id, file);
 
     return ResponseTemplateDto.<FileStorageResponse>builder()
         .data(response)
@@ -117,15 +118,61 @@ public class FileStorageController {
   }
 
   /**
-   * Downloads a file from the server.
+   * Overwrites the content of an existing NeoJoin file (a view definition) with a newly uploaded
+   * file.
    *
+   * <p>The file keeps its ID, so the views that use it see the new content. The uploaded file's
+   * name must end in {@code .nj}.
+   *
+   * @param authentication the Keycloak authentication object containing user details
+   * @param file the new multipart file whose content will overwrite the existing file
+   * @param id the ID of the existing NeoJoin file to update
+   * @return ResponseTemplateDto containing the updated file's information
+   * @throws IOException if the uploaded file cannot be read
+   */
+  @Operation(
+      summary = "Update an existing NeoJoin file",
+      description =
+          "Overwrite a stored NeoJoin view definition with a new uploaded .nj file; the file keeps"
+              + " its ID")
+  @PostMapping(
+      value = "/upload/{id}/update-neojoin",
+      consumes = MediaType.MULTIPART_FORM_DATA_VALUE,
+      produces = MediaType.APPLICATION_JSON_VALUE)
+  @PreAuthorize("hasRole('user')")
+  public ResponseTemplateDto<FileStorageResponse> updateNeoJoin(
+      KeycloakAuthentication authentication,
+      @Parameter(
+              description = "New file content",
+              content = @Content(mediaType = MediaType.MULTIPART_FORM_DATA_VALUE))
+          @RequestParam("file")
+          MultipartFile file,
+      @PathVariable Long id)
+      throws IOException {
+    Long callerId = authentication.getUserId();
+    FileStorageResponse response =
+        fileStorageService.updateFile(callerId, id, FileEnumType.NEO_JOIN, file);
+
+    return ResponseTemplateDto.<FileStorageResponse>builder()
+        .data(response)
+        .message(FILE_UPLOADED_SUCCESSFULLY)
+        .build();
+  }
+
+  /**
+   * Downloads a file from the server. The caller must have uploaded the file or be a member of a
+   * VSUM that uses it; otherwise the file is reported as not found.
+   *
+   * @param authentication the Keycloak authentication object for the current user
    * @param id the ID of the file to download
    * @return ResponseEntity containing the file as a ByteArrayResource
    */
   @GetMapping(value = "/files/{id}", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
   @PreAuthorize("hasRole('user')")
-  public ResponseEntity<ByteArrayResource> download(@PathVariable Long id) {
-    FileStorage f = fileStorageService.getFile(id);
+  public ResponseEntity<ByteArrayResource> download(
+      KeycloakAuthentication authentication, @PathVariable Long id) {
+    Long callerId = authentication.getUserId();
+    FileStorage f = fileStorageService.getReadableFile(callerId, id);
     byte[] bytes = f.getData();
     return ResponseEntity.ok()
         .contentType(
@@ -147,8 +194,8 @@ public class FileStorageController {
   @PreAuthorize("hasRole('user')")
   public ResponseTemplateDto<Void> remove(
       KeycloakAuthentication authentication, @PathVariable Long id) {
-    String callerEmail = authentication.getParsedToken().getEmail();
-    fileStorageService.remove(callerEmail, id);
+    Long callerId = authentication.getUserId();
+    fileStorageService.remove(callerId, id);
     return ResponseTemplateDto.<Void>builder().message(FILE_REMOVED_SUCCESSFULLY).build();
   }
 }

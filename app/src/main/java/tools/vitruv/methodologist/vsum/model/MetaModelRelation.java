@@ -22,6 +22,7 @@ import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.SQLRestriction;
 import tools.vitruv.methodologist.general.model.FileStorage;
 
 /**
@@ -29,6 +30,7 @@ import tools.vitruv.methodologist.general.model.FileStorage;
  * Vsum}. The coarse reaction file is optional when the relation is defined only by {@link
  * FineGranularMetaModelRelation} children.
  */
+@SQLRestriction("removed_at IS NULL")
 @Data
 @Builder
 @Entity
@@ -76,4 +78,13 @@ public class MetaModelRelation {
   private Set<FineGranularMetaModelRelation> fineGranularMetaModelRelationSet = new HashSet<>();
 
   @CreationTimestamp private Instant createdAt;
+
+  /**
+   * When the relation was removed together with one of its meta models; {@code null} while it is
+   * part of the VSUM. A removed relation is kept so that restoring the meta model brings it back.
+   * Queries and the VSUM's collection only see relations that are not removed; {@link
+   * tools.vitruv.methodologist.vsum.model.repository.MetaModelRelationRepository} has a native
+   * query for removed ones.
+   */
+  private Instant removedAt;
 }

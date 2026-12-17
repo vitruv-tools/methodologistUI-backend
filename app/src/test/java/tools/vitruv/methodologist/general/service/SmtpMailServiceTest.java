@@ -1,7 +1,8 @@
 package tools.vitruv.methodologist.general.service;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -19,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.util.ReflectionTestUtils;
+import tools.vitruv.methodologist.exception.MailSendingException;
 
 /** Unit tests for {@link SmtpMailService}. */
 @ExtendWith(MockitoExtension.class)
@@ -128,19 +130,22 @@ public class SmtpMailServiceTest {
   // sendOtpMail -> error paths
 
   @Test
-  void sendOtpMail_mailSenderThrowsException_throwsRuntimeException() {
+  void sendOtpMail_mailSenderThrowsException_throwsMailSendingException() {
     when(mailSender.createMimeMessage()).thenReturn(mimeMessageMock);
-    doThrow(new MailSendException("SMTP Connection dropped"))
+    doThrow(new MailSendException("550 <" + recipientEmail + ">: Recipient address rejected"))
         .when(mailSender)
         .send(any(MimeMessage.class));
 
-    RuntimeException exception =
+    MailSendingException exception =
         assertThrows(
-            RuntimeException.class,
+            MailSendingException.class,
             () -> smtpMailService.sendOtpMail(recipientEmail, recipientName, "123456", 5));
 
+    // the failure is logged where it is handled, so it must not carry the recipient's address
     assertTrue(exception.getMessage().contains("Failed to send email via SMTP"));
-    assertNotNull(exception.getCause());
+    assertTrue(exception.getMessage().contains("MailSendException"));
+    assertFalse(exception.getMessage().contains(recipientEmail));
+    assertNull(exception.getCause());
   }
 
   @Test
@@ -190,17 +195,17 @@ public class SmtpMailServiceTest {
   // sendForgotPasswordMail — error paths
 
   @Test
-  void sendForgotPasswordMail_mailSenderThrowsException_throwsRuntimeException() {
+  void sendForgotPasswordMail_mailSenderThrowsException_throwsMailSendingException() {
     when(mailSender.createMimeMessage()).thenReturn(mimeMessageMock);
     doThrow(new MailSendException("SMTP failed")).when(mailSender).send(any(MimeMessage.class));
 
-    RuntimeException exception =
+    MailSendingException exception =
         assertThrows(
-            RuntimeException.class,
+            MailSendingException.class,
             () -> smtpMailService.sendForgotPasswordMail(recipientEmail, recipientName, "pw"));
 
     assertTrue(exception.getMessage().contains("Failed to send email via SMTP"));
-    assertNotNull(exception.getCause());
+    assertNull(exception.getCause());
   }
 
   @Test

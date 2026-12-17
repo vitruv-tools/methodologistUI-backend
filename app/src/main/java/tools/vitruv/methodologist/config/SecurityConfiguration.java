@@ -1,16 +1,20 @@
 package tools.vitruv.methodologist.config;
 
+import java.util.Collection;
 import java.util.List;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.convert.converter.Converter;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationFilter;
 import org.springframework.security.web.SecurityFilterChain;
@@ -25,10 +29,20 @@ import tools.vitruv.methodologist.user.service.UserService;
  * <p>Configures CORS, stateless session management, and JWT-based OAuth2 resource server support.
  * Method security is enabled via annotations.
  */
+@Slf4j
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity(jsr250Enabled = true, prePostEnabled = true)
 public class SecurityConfiguration {
+
+  /**
+   * Realm role of the collaboration server's service account (see {@code
+   * docker/keycloak/realm-template.json}). Only this role may call {@code /api/internal/**}.
+   */
+  public static final String COLLABORATION_SERVICE_ROLE = "collaboration-service";
+
+  private static final String COLLABORATION_SERVICE_AUTHORITY =
+      "ROLE_" + COLLABORATION_SERVICE_ROLE;
 
   private final UserService userService;
 
@@ -71,26 +85,76 @@ public class SecurityConfiguration {
                     // otherwise leave every other one open.
                     .requestMatchers("/actuator/**")
                     .hasRole("user")
+                    // The LSP handshakes carry their token as a WebSocket subprotocol, see
+                    // WebSocketBearerTokenResolver.
+                    .requestMatchers(
+                        HttpMethod.GET,
+                        WebSocketBearerTokenResolver.LSP_PATHS.toArray(String[]::new))
+                    .hasRole("user")
+                    // Also checked here, so an internal endpoint that misses its @PreAuthorize
+                    // is not open.
+                    .requestMatchers("/api/internal/**")
+                    .hasRole(COLLABORATION_SERVICE_ROLE)
                     .anyRequest()
                     .permitAll())
         .oauth2ResourceServer(
-            oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(customJwtConverter())))
-        .addFilterAfter(new UserEmailMdcFilter(), BearerTokenAuthenticationFilter.class)
+            oauth2 ->
+                oauth2
+                    .bearerTokenResolver(new WebSocketBearerTokenResolver())
+                    .jwt(jwt -> jwt.jwtAuthenticationConverter(customJwtConverter())))
+        .addFilterAfter(new UserIdMdcFilter(), BearerTokenAuthenticationFilter.class)
         .build();
   }
 
   private Converter<Jwt, ? extends AbstractAuthenticationToken> customJwtConverter() {
     return jwt -> {
-      userService.syncWithKeycloak(
-          jwt.getClaimAsString("email"),
-          jwt.getClaimAsString("preferred_username"),
-          jwt.getClaimAsString("given_name"),
-          jwt.getClaimAsString("family_name"));
-
       var grantedAuthoritiesConverter = new GrantedAuthoritiesConverter();
       var authorities = grantedAuthoritiesConverter.convert(jwt);
-      return new KeycloakAuthentication(jwt, authorities);
+
+      // The collaboration server's service account has no email and is not a platform user.
+      Long userId = isCollaborationService(authorities) ? null : syncUser(jwt);
+
+      return new KeycloakAuthentication(jwt, authorities, userId);
     };
+  }
+
+  /**
+   * Creates or updates the token's user. The first requests of a new user may arrive at the same
+   * time and all try to create its row; only one succeeds, since a Keycloak ID is unique, and the
+   * others find that row when they try again. Any other integrity violation is thrown.
+   *
+   * <p>The violation is recognized by the row that now exists, not by the constraint's name:
+   * Hibernate reads that name from PostgreSQL's error message, which depends on the server's
+   * language.
+   *
+   * @return the ID of the user's row
+   */
+  private Long syncUser(Jwt jwt) {
+    try {
+      return syncWithKeycloak(jwt);
+    } catch (DataIntegrityViolationException e) {
+      if (!userService.existsByKeycloakId(jwt.getSubject())) {
+        throw e;
+      }
+      log.info("Another request created the token's user at the same time; syncing it again");
+      return syncWithKeycloak(jwt);
+    }
+  }
+
+  private Long syncWithKeycloak(Jwt jwt) {
+    return userService.syncWithKeycloak(
+        jwt.getSubject(),
+        jwt.getClaimAsString("email"),
+        jwt.getClaimAsString("preferred_username"),
+        jwt.getClaimAsString("given_name"),
+        jwt.getClaimAsString("family_name"));
+  }
+
+  private static boolean isCollaborationService(Collection<GrantedAuthority> authorities) {
+    return authorities != null
+        && authorities.stream()
+            .map(GrantedAuthority::getAuthority)
+            .anyMatch(COLLABORATION_SERVICE_AUTHORITY::equals);
   }
 
   /**

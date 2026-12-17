@@ -1,6 +1,6 @@
 package tools.vitruv.methodologist.vsum.service;
 
-import static tools.vitruv.methodologist.messages.Error.USER_DOSE_NOT_HAVE_ACCESS;
+import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCESS;
 import static tools.vitruv.methodologist.messages.Error.VSUM_ID_NOT_FOUND_ERROR;
 
 import java.time.Instant;
@@ -16,8 +16,10 @@ import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.OwnerCannotAddSelfAsMemberException;
 import tools.vitruv.methodologist.exception.VsumInvitationAlreadyExistsException;
 import tools.vitruv.methodologist.general.service.SmtpMailService;
+import tools.vitruv.methodologist.log.AuditLog;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
+import tools.vitruv.methodologist.user.service.KeycloakService;
 import tools.vitruv.methodologist.vsum.VsumInvitationStatus;
 import tools.vitruv.methodologist.vsum.VsumRole;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumInvitationPostRequest;
@@ -31,12 +33,13 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 /**
  * Service that handles inviting users (by email) to a VSUM as read-only viewers.
  *
- * <p>Only the VSUM owner or a member may invite (viewers may not). If the invited email already
- * belongs to a registered user, a {@link tools.vitruv.methodologist.vsum.model.VsumUser} membership
- * with the {@link VsumRole#VIEWER} role is created immediately. Otherwise a {@link VsumInvitation}
- * is stored with status {@link VsumInvitationStatus#PENDING} and applied automatically once that
- * user registers (see {@link #applyPendingInvitations(User)}). In both cases an invitation email
- * with a link to the VSUM is sent.
+ * <p>Only the VSUM owner or a member may invite (viewers may not). If the invited email belongs to
+ * a Keycloak user who has signed in before, a {@link
+ * tools.vitruv.methodologist.vsum.model.VsumUser} membership with the {@link VsumRole#VIEWER} role
+ * is created immediately. Otherwise a {@link VsumInvitation} is stored with status {@link
+ * VsumInvitationStatus#PENDING} and applied automatically once that user registers (see {@link
+ * #applyPendingInvitations(User)}). In both cases an invitation email with a link to the VSUM is
+ * sent.
  */
 @Service
 @Slf4j
@@ -47,6 +50,7 @@ public class VsumInvitationService {
   private final VsumUserService vsumUserService;
   private final VsumInvitationRepository vsumInvitationRepository;
   private final UserRepository userRepository;
+  private final KeycloakService keycloakService;
   private final SmtpMailService mailService;
   private final String frontendBaseUrl;
 
@@ -57,7 +61,8 @@ public class VsumInvitationService {
    * @param vsumUserRepository repository for VSUM membership lookups
    * @param vsumUserService service used to create VSUM memberships
    * @param vsumInvitationRepository repository for invitation persistence
-   * @param userRepository repository for resolving invitees by email
+   * @param userRepository repository for finding the invitee's user
+   * @param keycloakService service for finding the Keycloak user who has the invited email
    * @param mailService service used to send invitation emails
    * @param frontendBaseUrl base URL of the frontend used to build the invitation link
    */
@@ -67,6 +72,7 @@ public class VsumInvitationService {
       VsumUserService vsumUserService,
       VsumInvitationRepository vsumInvitationRepository,
       UserRepository userRepository,
+      KeycloakService keycloakService,
       SmtpMailService mailService,
       @Value("${app.frontend.base-url}") String frontendBaseUrl) {
     this.vsumRepository = vsumRepository;
@@ -74,6 +80,7 @@ public class VsumInvitationService {
     this.vsumUserService = vsumUserService;
     this.vsumInvitationRepository = vsumInvitationRepository;
     this.userRepository = userRepository;
+    this.keycloakService = keycloakService;
     this.mailService = mailService;
     this.frontendBaseUrl = frontendBaseUrl;
   }
@@ -85,7 +92,7 @@ public class VsumInvitationService {
    * receive viewer access immediately; unregistered invitees get a pending invitation that is
    * applied when they register. An invitation email is always sent.
    *
-   * @param callerEmail the authenticated caller's email; must be an owner or member of the VSUM
+   * @param callerId the ID of the authenticated caller; must be an owner or member of the VSUM
    * @param request the invitation request (VSUM id and invitee email)
    * @throws NotFoundException if the VSUM does not exist
    * @throws org.springframework.security.access.AccessDeniedException if the caller is not an owner
@@ -95,7 +102,7 @@ public class VsumInvitationService {
    * @throws VsumInvitationAlreadyExistsException if a pending invitation already exists
    */
   @Transactional
-  public void invite(String callerEmail, VsumInvitationPostRequest request) {
+  public void invite(Long callerId, VsumInvitationPostRequest request) {
     String inviteeEmail = normalizeEmail(request.getEmail());
 
     Vsum vsum =
@@ -105,17 +112,17 @@ public class VsumInvitationService {
 
     VsumUser callerMembership =
         vsumUserRepository
-            .findByVsumAndUser_EmailAndUser_RemovedAtIsNull(vsum, callerEmail)
-            .orElseThrow(() -> new AccessDeniedException(USER_DOSE_NOT_HAVE_ACCESS));
+            .findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, callerId)
+            .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
     if (callerMembership.getRole() == VsumRole.VIEWER) {
-      throw new AccessDeniedException(USER_DOSE_NOT_HAVE_ACCESS);
+      throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
     }
 
-    if (inviteeEmail.equalsIgnoreCase(normalizeEmail(callerEmail))) {
+    if (inviteeEmail.equalsIgnoreCase(normalizeEmail(callerMembership.getUser().getEmail()))) {
       throw new OwnerCannotAddSelfAsMemberException();
     }
 
-    Optional<User> invitee = userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(inviteeEmail);
+    Optional<User> invitee = findInvitee(inviteeEmail);
     if (invitee.isPresent()) {
       inviteRegisteredUser(vsum, callerMembership.getUser(), invitee.get());
     } else {
@@ -124,6 +131,29 @@ public class VsumInvitationService {
 
     mailService.sendVsumInvitationMail(
         inviteeEmail, invitee.map(User::getLastName).orElse(null), vsum.getName(), buildLink(vsum));
+  }
+
+  /**
+   * Finds the user of the Keycloak user who has the email now. Users may share an email, e.g. after
+   * a Keycloak user was deleted and recreated with the same email, so the user is matched like at
+   * sign-in: by Keycloak ID, or by username if it has no Keycloak ID yet (see {@link
+   * tools.vitruv.methodologist.user.service.UserService#syncWithKeycloak}).
+   *
+   * @param email the invited email
+   * @return the invitee's user, or empty if no Keycloak user has the email or the Keycloak user has
+   *     never signed in
+   */
+  private Optional<User> findInvitee(String email) {
+    return keycloakService
+        .findAccountByEmail(email)
+        .flatMap(
+            account ->
+                userRepository
+                    .findByKeycloakIdAndRemovedAtIsNull(account.id())
+                    .or(
+                        () ->
+                            userRepository.findOldestWithoutKeycloakIdByUsername(
+                                account.username())));
   }
 
   private void inviteRegisteredUser(Vsum vsum, User inviter, User invitee) {
@@ -138,6 +168,13 @@ public class VsumInvitationService {
     invitation.setStatus(VsumInvitationStatus.ACCEPTED);
     invitation.setAcceptedAt(Instant.now());
     vsumInvitationRepository.save(invitation);
+    AuditLog.afterCommit(
+        () ->
+            log.info(
+                "Invited user {} to VSUM {} (invitation {})",
+                invitee.getId(),
+                vsum.getId(),
+                invitation.getId()));
   }
 
   private void inviteUnregisteredEmail(Vsum vsum, User inviter, String inviteeEmail) {
@@ -149,6 +186,12 @@ public class VsumInvitationService {
     VsumInvitation invitation = newInvitation(vsum, inviter, inviteeEmail);
     invitation.setStatus(VsumInvitationStatus.PENDING);
     vsumInvitationRepository.save(invitation);
+    AuditLog.afterCommit(
+        () ->
+            log.info(
+                "Invited an unregistered email address to VSUM {} (invitation {})",
+                vsum.getId(),
+                invitation.getId()));
   }
 
   /**
@@ -184,6 +227,13 @@ public class VsumInvitationService {
       invitation.setStatus(VsumInvitationStatus.ACCEPTED);
       invitation.setAcceptedAt(Instant.now());
       vsumInvitationRepository.save(invitation);
+      AuditLog.afterCommit(
+          () ->
+              log.info(
+                  "Applied invitation {} to VSUM {} for user {}",
+                  invitation.getId(),
+                  vsum.getId(),
+                  user.getId()));
     }
   }
 

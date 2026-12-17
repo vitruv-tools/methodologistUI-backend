@@ -2,11 +2,14 @@ package tools.vitruv.methodologist.user.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static tools.vitruv.methodologist.messages.Error.KEYCLOAK_USER_REJECTED_ERROR;
 import static tools.vitruv.methodologist.messages.Error.USER_WRONG_PASSWORD_ERROR;
 
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.ClientErrorException;
 import jakarta.ws.rs.NotAuthorizedException;
+import jakarta.ws.rs.ProcessingException;
+import jakarta.ws.rs.WebApplicationException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -19,6 +22,7 @@ import org.keycloak.representations.idm.UserRepresentation;
 import org.springframework.http.HttpStatus;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UncheckedRuntimeException;
+import tools.vitruv.methodologist.exception.UsernameExistsException;
 import tools.vitruv.methodologist.user.controller.dto.KeycloakUser;
 
 class KeycloakServiceTest {
@@ -33,21 +37,11 @@ class KeycloakServiceTest {
   }
 
   @Test
-  void assignUserRole_assignsRole_whenUserExists() {
-    keycloakGateway.addUser("alice", "user-1");
-
-    keycloakService.assignUserRole("alice", "USER");
+  void assignUserRole_assignsTheRole_toTheKeycloakUserWithTheId() {
+    keycloakService.assignUserRole("user-1", "USER");
 
     assertThat(keycloakGateway.assignedRoleUserId).isEqualTo("user-1");
     assertThat(keycloakGateway.assignedRole).isEqualTo("USER");
-  }
-
-  @Test
-  void assignUserRole_throwsNotFound_whenUserDoesNotExist() {
-    assertThatThrownBy(() -> keycloakService.assignUserRole("missing", "USER"))
-        .isInstanceOf(NotFoundException.class);
-
-    assertThat(keycloakGateway.assignedRole).isNull();
   }
 
   @Test
@@ -71,15 +65,42 @@ class KeycloakServiceTest {
   }
 
   @Test
-  void createUser_throwsClientError_whenKeycloakDoesNotCreateUser() {
+  void createUser_throwsBadRequest_whenKeycloakRejectsTheUserDetails() {
     keycloakGateway.creationResult =
         new KeycloakGateway.UserCreationResult(HttpStatus.BAD_REQUEST.value(), "Bad Request");
     final KeycloakUser keycloakUser = createKeycloakUser();
 
     assertThatThrownBy(() -> keycloakService.createUser(keycloakUser))
-        .isInstanceOf(ClientErrorException.class);
+        .isInstanceOf(BadRequestException.class)
+        .hasMessage(KEYCLOAK_USER_REJECTED_ERROR);
 
     assertThat(keycloakGateway.createdUserRepresentation).isNotNull();
+    assertThat(keycloakGateway.assignedRole).isNull();
+  }
+
+  @Test
+  void createUser_throwsUsernameExists_whenKeycloakReportsAConflict() {
+    keycloakGateway.creationResult =
+        new KeycloakGateway.UserCreationResult(HttpStatus.CONFLICT.value(), "Conflict");
+    final KeycloakUser keycloakUser = createKeycloakUser();
+
+    assertThatThrownBy(() -> keycloakService.createUser(keycloakUser))
+        .isInstanceOf(UsernameExistsException.class);
+
+    assertThat(keycloakGateway.assignedRole).isNull();
+  }
+
+  @Test
+  void createUser_throwsServerError_whenKeycloakFails() {
+    keycloakGateway.creationResult =
+        new KeycloakGateway.UserCreationResult(
+            HttpStatus.INTERNAL_SERVER_ERROR.value(), "Internal Server Error");
+    final KeycloakUser keycloakUser = createKeycloakUser();
+
+    assertThatThrownBy(() -> keycloakService.createUser(keycloakUser))
+        .isInstanceOf(WebApplicationException.class)
+        .isNotInstanceOf(ClientErrorException.class);
+
     assertThat(keycloakGateway.assignedRole).isNull();
   }
 
@@ -112,22 +133,12 @@ class KeycloakServiceTest {
   }
 
   @Test
-  void updateUserProfile_updatesNames_whenUserExists() {
-    keycloakGateway.addUser("alice", "user-1");
-
-    keycloakService.updateUserProfile("alice", "Alicia", "Smith");
+  void updateUserProfile_updatesTheNames_ofTheKeycloakUserWithTheId() {
+    keycloakService.updateUserProfile("user-1", "Alicia", "Smith");
 
     assertThat(keycloakGateway.updatedUserId).isEqualTo("user-1");
     assertThat(keycloakGateway.updatedFirstName).isEqualTo("Alicia");
     assertThat(keycloakGateway.updatedLastName).isEqualTo("Smith");
-  }
-
-  @Test
-  void updateUserProfile_throwsNotFound_whenUserDoesNotExist() {
-    assertThatThrownBy(() -> keycloakService.updateUserProfile("missing", "Alicia", "Smith"))
-        .isInstanceOf(NotFoundException.class);
-
-    assertThat(keycloakGateway.updatedUserId).isNull();
   }
 
   @Test
@@ -157,12 +168,33 @@ class KeycloakServiceTest {
   }
 
   @Test
-  void verifyUserPasswordOrThrow_throwsUncheckedRuntime_whenKeycloakFailsUnexpectedly() {
-    keycloakGateway.verifyPasswordException = new RuntimeException("server error");
+  void verifyUserPasswordOrThrow_throwsUncheckedRuntime_withTheCause_whenKeycloakFails() {
+    WebApplicationException serverError =
+        new WebApplicationException("server error", HttpStatus.INTERNAL_SERVER_ERROR.value());
+    keycloakGateway.verifyPasswordException = serverError;
 
     assertThatThrownBy(() -> keycloakService.verifyUserPasswordOrThrow("alice", "password"))
         .isInstanceOf(UncheckedRuntimeException.class)
-        .hasMessageContaining("server error");
+        .hasCause(serverError);
+  }
+
+  @Test
+  void verifyUserPasswordOrThrow_throwsUncheckedRuntime_withTheCause_whenKeycloakIsUnreachable() {
+    ProcessingException connectionError = new ProcessingException("connection refused");
+    keycloakGateway.verifyPasswordException = connectionError;
+
+    assertThatThrownBy(() -> keycloakService.verifyUserPasswordOrThrow("alice", "password"))
+        .isInstanceOf(UncheckedRuntimeException.class)
+        .hasCause(connectionError);
+  }
+
+  @Test
+  void verifyUserPasswordOrThrow_doesNotWrapUnexpectedRuntimeExceptions() {
+    IllegalStateException unexpected = new IllegalStateException("unexpected");
+    keycloakGateway.verifyPasswordException = unexpected;
+
+    assertThatThrownBy(() -> keycloakService.verifyUserPasswordOrThrow("alice", "password"))
+        .isSameAs(unexpected);
   }
 
   @Test
@@ -259,6 +291,21 @@ class KeycloakServiceTest {
     final boolean result = keycloakService.existUserByEmail("missing@example.com");
 
     assertThat(result).isFalse();
+  }
+
+  @Test
+  void findAccountByEmail_returnsTheIdAndUsername_ofTheKeycloakUserWithTheEmail() {
+    keycloakGateway.addUser("alice", "alice@example.com", "user-1");
+
+    assertThat(keycloakService.findAccountByEmail("alice@example.com"))
+        .contains(new KeycloakService.KeycloakAccount("user-1", "alice"));
+  }
+
+  @Test
+  void findAccountByEmail_isEmpty_whenNoKeycloakUserHasTheEmail() {
+    keycloakGateway.addUser("alice", "alice@example.com", "user-1");
+
+    assertThat(keycloakService.findAccountByEmail("missing@example.com")).isEmpty();
   }
 
   @Test

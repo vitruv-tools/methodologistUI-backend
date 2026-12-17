@@ -2,13 +2,10 @@ package tools.vitruv.methodologist.vsum.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -17,56 +14,45 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static tools.vitruv.methodologist.messages.Error.VSUM_ID_NOT_FOUND_ERROR;
-import static tools.vitruv.methodologist.vsum.service.VsumService.JAR_ENTRY_NAME;
 
-import java.io.IOException;
-import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystem;
-import java.nio.file.FileSystems;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InOrder;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.vitruv.methodologist.exception.NotFoundException;
+import tools.vitruv.methodologist.exception.SetupServiceException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
+import tools.vitruv.methodologist.general.event.VsumChangedByUserEvent;
+import tools.vitruv.methodologist.general.event.VsumRemovedEvent;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
 import tools.vitruv.methodologist.vsum.VsumRole;
-import tools.vitruv.methodologist.vsum.controller.dto.request.FineGranularMetaModelRelationRequest;
-import tools.vitruv.methodologist.vsum.controller.dto.request.MetaModelRelationRequest;
-import tools.vitruv.methodologist.vsum.controller.dto.request.ViewRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelRelationResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.ViewsResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMemberAccessResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumResponse;
 import tools.vitruv.methodologist.vsum.mapper.LowCodeReactionRequestMapper;
@@ -80,44 +66,36 @@ import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumMetaModel;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.VsumView;
-import tools.vitruv.methodologist.vsum.model.VsumViewMetaModel;
 import tools.vitruv.methodologist.vsum.model.repository.MetaModelRelationRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
-import tools.vitruv.methodologist.vsum.model.repository.VsumViewMetaModelRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumViewRepository;
 
 @ExtendWith(MockitoExtension.class)
 class VsumServiceTest {
 
-  private static final String BUILD_EMAIL = "x@y.com";
-  private static final Long BUILD_ID = 1L;
+  private static final Long EDITOR_ID = 5L;
+  private static final Long CALLER_ID = 42L;
 
-  @TempDir private Path tempDir;
-
-  @InjectMocks VsumService job;
   @Mock private VsumMapper vsumMapper;
   @Mock private VsumRepository vsumRepository;
   @Mock private MetaModelMapper metaModelMapper;
-  @Mock private VsumMetaModelService vsumMetaModelService;
   @Mock private UserRepository userRepository;
   @Mock private VsumUserRepository vsumUserRepository;
   @Mock private VsumUserService vsumUserService;
-  @Mock private MetaModelRelationService metaModelRelationService;
   @Mock private MetaModelRelationMapper metaModelRelationMapper;
   @Mock private VsumMetaModelRepository vsumMetaModelRepository;
   @Mock private MetaModelRelationRepository metaModelRelationRepository;
   @Mock private VsumHistoryService vsumHistoryService;
-  @Mock private VsumViewMetaModelService vsumViewMetaModelService;
-  @Mock private VsumViewService vsumViewService;
   @Mock private VsumViewRepository vsumViewRepository;
-  @Mock private VsumViewMetaModelRepository vsumViewMetaModelRepository;
   @Mock private VsumViewMapper vsumViewMapper;
-  @Mock private FineGranularMetaModelRelationService fineGranularMetaModelRelationService;
   @Mock private LowCodeReactionRequestMapper lowCodeReactionRequestMapper;
-  @Mock private VsumBuildService vsumBuildService;
   @Mock private MetaModelService metaModelService;
+  @Mock private VsumSyncService vsumSyncService;
+  @Mock private VsumCleanupService vsumCleanupService;
+  @Mock private VsumValidationService vsumValidationService;
+  @Mock private ApplicationEventPublisher applicationEventPublisher;
 
   private VsumService service;
 
@@ -166,6 +144,12 @@ class VsumServiceTest {
     return vsumUser;
   }
 
+  private VsumUser vsumUser(Vsum vsum, User u, VsumRole role) {
+    VsumUser vsumUser = vsumUser(vsum, u);
+    vsumUser.setRole(role);
+    return vsumUser;
+  }
+
   @BeforeEach
   void setUp() {
     service =
@@ -173,33 +157,23 @@ class VsumServiceTest {
             vsumMapper,
             vsumRepository,
             metaModelMapper,
-            vsumMetaModelService,
             userRepository,
             vsumUserRepository,
             vsumUserService,
-            metaModelRelationService,
             metaModelRelationMapper,
             vsumMetaModelRepository,
             metaModelRelationRepository,
             vsumHistoryService,
-            vsumViewMetaModelService,
-            vsumViewService,
             vsumViewRepository,
-            vsumViewMetaModelRepository,
             vsumViewMapper,
-            fineGranularMetaModelRelationService,
             lowCodeReactionRequestMapper,
-            vsumBuildService,
             metaModelService,
-            new PathMatchingResourcePatternResolver());
-    service.setSelf(service);
+            vsumSyncService,
+            vsumCleanupService,
+            vsumValidationService,
+            applicationEventPublisher);
 
-    lenient().when(metaModelRelationService.create(any(), any())).thenReturn(Map.of());
-    lenient().when(metaModelRelationService.update(any(), any())).thenReturn(Map.of());
     lenient().when(vsumViewRepository.findAllByVsum(any(Vsum.class))).thenReturn(List.of());
-    lenient()
-        .when(vsumViewMetaModelRepository.findAllByVsumViewIn(anyList()))
-        .thenReturn(List.of());
     lenient()
         .when(vsumViewMapper.toViewsResponse(any(VsumView.class)))
         .thenAnswer(
@@ -214,11 +188,10 @@ class VsumServiceTest {
 
   @Test
   void create_savesWithOwner_whenUserExists() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     User user = new User();
-    user.setEmail(email);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     VsumPostRequest req = new VsumPostRequest();
     Vsum mapped = new Vsum();
@@ -228,7 +201,7 @@ class VsumServiceTest {
     saved.setId(10L);
     when(vsumRepository.save(mapped)).thenReturn(saved);
 
-    Vsum result = service.create(email, req);
+    Vsum result = service.create(callerId, req);
 
     assertThat(result.getId()).isEqualTo(10L);
     assertThat(mapped.getUser()).isSameAs(user);
@@ -238,13 +211,12 @@ class VsumServiceTest {
 
   @Test
   void create_throwsUnauthorized_whenUserMissing() {
-    String email = "none@ex.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.empty());
+    Long callerId = 99L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.empty());
 
     VsumPostRequest request = new VsumPostRequest();
 
-    assertThatThrownBy(() -> service.create(email, request))
+    assertThatThrownBy(() -> service.create(callerId, request))
         .isInstanceOf(UnauthorizedException.class);
 
     verify(vsumRepository, never()).save(any(Vsum.class));
@@ -252,9 +224,9 @@ class VsumServiceTest {
 
   @Test
   void updateMetaModelName_updatesOnlyTheProjectSpecificName() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     User user = new User();
-    user.setEmail(email);
+    user.setId(callerId);
     Vsum vsum = new Vsum();
     VsumUser vsumUser = vsumUser(vsum, user);
     vsumUser.setRole(VsumRole.MEMBER);
@@ -266,128 +238,157 @@ class VsumServiceTest {
     VsumMetaModel vsumMetaModel = vsumMetaModel(vsum, projectMetaModel);
     vsumMetaModel.setName("Original project name");
 
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(1L, email))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, callerId))
         .thenReturn(Optional.of(vsumUser));
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
         .thenReturn(Optional.of(vsumMetaModel));
 
-    service.updateMetaModelName(email, 1L, 10L, "Renamed in project");
+    service.updateMetaModelName(callerId, 1L, 10L, "Renamed in project");
 
     assertThat(vsumMetaModel.getName()).isEqualTo("Renamed in project");
     assertThat(libraryMetaModel.getName()).isEqualTo("Library name");
     verify(vsumHistoryService).create(vsum, user);
     verify(vsumMetaModelRepository).save(vsumMetaModel);
+    verify(applicationEventPublisher).publishEvent(new VsumChangedByUserEvent(1L));
+    verifyNoMoreInteractions(applicationEventPublisher);
   }
 
-  private void givenVsumMember(String email, Vsum vsum, VsumRole role) {
+  private void givenVsumMember(Long callerId, Vsum vsum, VsumRole role) {
     VsumUser vsumUser = vsumUser(vsum, new User());
     vsumUser.setRole(role);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(1L, email))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, callerId))
         .thenReturn(Optional.of(vsumUser));
   }
 
   @Test
   void updateMetaModelEcore_delegatesProjectCopyToMetaModelService() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum vsum = new Vsum();
-    givenVsumMember(email, vsum, VsumRole.MEMBER);
+    givenVsumMember(callerId, vsum, VsumRole.MEMBER);
     MetaModel projectMetaModel = clonedMetaModel(101L, 10L);
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
         .thenReturn(Optional.of(vsumMetaModel(vsum, projectMetaModel)));
+    when(metaModelService.updateProjectEcore(
+            projectMetaModel, "<edited/>".getBytes(StandardCharsets.UTF_8)))
+        .thenReturn(true);
 
-    service.updateMetaModelEcore(email, 1L, 10L, "<edited/>");
+    service.updateMetaModelEcore(callerId, 1L, 10L, "<edited/>");
 
     verify(metaModelService)
         .updateProjectEcore(projectMetaModel, "<edited/>".getBytes(StandardCharsets.UTF_8));
+    verify(applicationEventPublisher).publishEvent(new VsumChangedByUserEvent(1L));
+    verifyNoMoreInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void updateMetaModelEcore_publishesNoChangeEvent_whenTheContentIsUnchanged() {
+    Long callerId = CALLER_ID;
+    Vsum vsum = new Vsum();
+    givenVsumMember(callerId, vsum, VsumRole.MEMBER);
+    MetaModel projectMetaModel = clonedMetaModel(101L, 10L);
+    when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
+        .thenReturn(Optional.of(vsumMetaModel(vsum, projectMetaModel)));
+    when(metaModelService.updateProjectEcore(
+            projectMetaModel, "<same/>".getBytes(StandardCharsets.UTF_8)))
+        .thenReturn(false);
+
+    service.updateMetaModelEcore(callerId, 1L, 10L, "<same/>");
+
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void updateMetaModelEcore_throwsAccessDenied_whenViewer() {
-    String email = "u@ex.com";
-    givenVsumMember(email, new Vsum(), VsumRole.VIEWER);
+    Long callerId = CALLER_ID;
+    givenVsumMember(callerId, new Vsum(), VsumRole.VIEWER);
 
-    assertThatThrownBy(() -> service.updateMetaModelEcore(email, 1L, 10L, "<edited/>"))
+    assertThatThrownBy(() -> service.updateMetaModelEcore(callerId, 1L, 10L, "<edited/>"))
         .isInstanceOf(AccessDeniedException.class);
     verifyNoInteractions(metaModelService);
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void updateMetaModelEcore_throwsNotFound_whenMetaModelNotInVsum() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum vsum = new Vsum();
-    givenVsumMember(email, vsum, VsumRole.MEMBER);
+    givenVsumMember(callerId, vsum, VsumRole.MEMBER);
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.updateMetaModelEcore(email, 1L, 10L, "<edited/>"))
+    assertThatThrownBy(() -> service.updateMetaModelEcore(callerId, 1L, 10L, "<edited/>"))
         .isInstanceOf(NotFoundException.class);
     verifyNoInteractions(metaModelService);
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void findById_returnsMapped_whenOwned() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum entity = new Vsum();
     entity.setId(9L);
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(9L, email))
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(9L, callerId))
         .thenReturn(Optional.of(entity));
 
     VsumResponse dto = new VsumResponse();
     dto.setId(9L);
     when(vsumMapper.toVsumResponse(entity)).thenReturn(dto);
 
-    VsumResponse result = service.findById(email, 9L);
+    VsumResponse result = service.findById(callerId, 9L);
 
     assertThat(result.getId()).isEqualTo(9L);
   }
 
   @Test
   void findById_throwsNotFound_whenMissing() {
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(9L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(9L, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.findById(email, 9L))
+    assertThatThrownBy(() -> service.findById(callerId, 9L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
   }
 
   @Test
-  void remove_setsRemovedAtAndSaves_whenOwned() {
-    String email = "u@ex.com";
+  void remove_setsRemovedAtSavesAndPublishesTheRemoval_whenOwned() {
+    Long callerId = CALLER_ID;
     Vsum entity = new Vsum();
     entity.setId(3L);
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(3L, email))
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(3L, callerId))
         .thenReturn(Optional.of(entity));
 
     when(vsumRepository.save(any(Vsum.class))).thenAnswer(inv -> inv.getArgument(0));
 
-    Vsum result = service.remove(email, 3L);
+    Vsum result = service.remove(callerId, 3L);
 
     assertThat(result.getRemovedAt()).isNotNull();
     assertThat(result.getRemovedAt()).isBeforeOrEqualTo(Instant.now());
     verify(vsumRepository).save(entity);
+    verify(applicationEventPublisher).publishEvent(new VsumRemovedEvent(3L));
+    verifyNoMoreInteractions(applicationEventPublisher);
   }
 
   @Test
   void remove_throwsNotFound_whenMissing() {
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(3L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(3L, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.remove(email, 3L))
+    assertThatThrownBy(() -> service.remove(callerId, 3L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void findVsumWithDetails_handlesNullChildLists_metaModelsAndRelations() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
 
     User user = new User();
-    user.setEmail(email);
+    user.setId(callerId);
 
     Vsum vsum = new Vsum();
     vsum.setId(77L);
@@ -399,14 +400,13 @@ class VsumServiceTest {
     vsumUser.setVsum(vsum);
     vsum.setVsumUsers(Set.of(vsumUser));
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(77L)).thenReturn(Optional.of(vsum));
 
     VsumMetaModelResponse base = new VsumMetaModelResponse();
     when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(base);
 
-    VsumMetaModelResponse result = service.findVsumWithDetails(email, 77L);
+    VsumMetaModelResponse result = service.findVsumWithDetails(callerId, 77L);
 
     assertThat(result.getMetaModels()).isNotNull().isEmpty();
     assertThat(result.getMetaModelsRelation()).isNotNull().isEmpty();
@@ -416,10 +416,10 @@ class VsumServiceTest {
 
   @Test
   void findVsumWithDetails_mapsLists_whenPresent() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
 
     User user = new User();
-    user.setEmail(email);
+    user.setId(callerId);
 
     Vsum vsum = new Vsum();
     vsum.setId(78L);
@@ -441,8 +441,7 @@ class VsumServiceTest {
     VsumView view = new VsumView();
     view.setId(901L);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(78L)).thenReturn(Optional.of(vsum));
     when(vsumViewRepository.findAllByVsum(vsum)).thenReturn(List.of(view));
 
@@ -460,7 +459,7 @@ class VsumServiceTest {
     viewResp.setAssignedModels(List.of(mmResp));
     when(vsumViewMapper.toViewsResponse(view)).thenReturn(viewResp);
 
-    VsumMetaModelResponse result = service.findVsumWithDetails(email, 78L);
+    VsumMetaModelResponse result = service.findVsumWithDetails(callerId, 78L);
 
     assertThat(result.getMetaModels()).containsExactly(mmResp);
     assertThat(result.getMetaModels())
@@ -473,21 +472,114 @@ class VsumServiceTest {
 
   @Test
   void findVsumWithDetails_throwsNotFound_whenMissing() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
 
     User user = new User();
-    user.setEmail(email);
+    user.setId(callerId);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.findVsumWithDetails(email, 1L))
+    assertThatThrownBy(() -> service.findVsumWithDetails(callerId, 1L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
-    verify(userRepository).findByEmailIgnoreCaseAndRemovedAtIsNull(email);
+    verify(userRepository).findByIdAndRemovedAtIsNull(callerId);
     verify(vsumRepository).findByIdAndRemovedAtIsNull(1L);
+  }
+
+  @Test
+  void findVsumWithDetails_returnsOwnerRole_whenCallerIsOwner() {
+    assertThat(findVsumWithDetailsAsCallerWithRoles(VsumRole.OWNER).getRole())
+        .isEqualTo(VsumRole.OWNER);
+  }
+
+  @Test
+  void findVsumWithDetails_returnsMemberRole_whenCallerIsMember() {
+    assertThat(findVsumWithDetailsAsCallerWithRoles(VsumRole.MEMBER).getRole())
+        .isEqualTo(VsumRole.MEMBER);
+  }
+
+  @Test
+  void findVsumWithDetails_returnsViewerRole_whenCallerIsViewer() {
+    assertThat(findVsumWithDetailsAsCallerWithRoles(VsumRole.VIEWER).getRole())
+        .isEqualTo(VsumRole.VIEWER);
+  }
+
+  @Test
+  void findVsumWithDetails_returnsTheCallersUserId_withTheRole() {
+    VsumMetaModelResponse result = findVsumWithDetailsAsCallerWithRoles(VsumRole.MEMBER);
+
+    assertThat(result.getUserId()).isEqualTo(CALLER_ID);
+    assertThat(result.getRole()).isEqualTo(VsumRole.MEMBER);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "VIEWER, MEMBER, MEMBER",
+    "MEMBER, VIEWER, MEMBER",
+    "MEMBER, OWNER, OWNER",
+    "OWNER, MEMBER, OWNER",
+    "VIEWER, OWNER, OWNER",
+    "OWNER, VIEWER, OWNER"
+  })
+  void findVsumWithDetails_returnsTheMostPrivilegedRole_whenCallerHasTwoMemberships(
+      VsumRole first, VsumRole second, VsumRole expected) {
+    assertThat(findVsumWithDetailsAsCallerWithRoles(first, second).getRole()).isEqualTo(expected);
+  }
+
+  @Test
+  void findVsumWithDetails_throwsAccessDenied_whenCallerIsNotProjectUser() {
+    User caller = new User();
+    caller.setId(1L);
+
+    User owner = new User();
+    owner.setId(2L);
+    owner.setEmail("owner@ex.com");
+
+    Vsum vsum = new Vsum();
+    vsum.setId(80L);
+
+    VsumUser ownerVsumUser = new VsumUser();
+    ownerVsumUser.setUser(owner);
+    ownerVsumUser.setVsum(vsum);
+    ownerVsumUser.setRole(VsumRole.OWNER);
+    vsum.setVsumUsers(Set.of(ownerVsumUser));
+
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
+    when(vsumRepository.findByIdAndRemovedAtIsNull(80L)).thenReturn(Optional.of(vsum));
+
+    assertThatThrownBy(() -> service.findVsumWithDetails(callerId, 80L))
+        .isInstanceOf(AccessDeniedException.class);
+
+    verifyNoInteractions(vsumMapper, vsumViewRepository);
+  }
+
+  /**
+   * Fetches the details of a VSUM in which the caller has one membership per given role. The VSUM
+   * lists the memberships in the given order.
+   */
+  private VsumMetaModelResponse findVsumWithDetailsAsCallerWithRoles(VsumRole... roles) {
+
+    User user = new User();
+    user.setId(CALLER_ID);
+
+    Vsum vsum = new Vsum();
+    vsum.setId(79L);
+
+    Set<VsumUser> vsumUsers = new LinkedHashSet<>();
+    for (VsumRole role : roles) {
+      vsumUsers.add(vsumUser(vsum, user, role));
+    }
+    vsum.setVsumUsers(vsumUsers);
+
+    Long callerId = CALLER_ID;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
+    when(vsumRepository.findByIdAndRemovedAtIsNull(79L)).thenReturn(Optional.of(vsum));
+    when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(new VsumMetaModelResponse());
+
+    return service.findVsumWithDetails(callerId, 79L);
   }
 
   @Test
@@ -508,8 +600,8 @@ class VsumServiceTest {
     y.setVsum(b);
     y.setRole(VsumRole.MEMBER);
 
-    String email = "u@ex.com";
-    when(vsumUserRepository.findAllByUser_EmailAndVsum_RemovedAtIsNull(email, Pageable.ofSize(1)))
+    Long callerId = CALLER_ID;
+    when(vsumUserRepository.findAllByUser_IdAndVsum_RemovedAtIsNull(callerId, Pageable.ofSize(1)))
         .thenReturn(List.of(x, y));
 
     VsumResponse ra = new VsumResponse();
@@ -528,7 +620,7 @@ class VsumServiceTest {
               return dto;
             });
 
-    List<VsumResponse> result = service.findAllByUser(email, null, Pageable.ofSize(1));
+    List<VsumResponse> result = service.findAllByUser(callerId, null, Pageable.ofSize(1));
 
     assertThat(result).extracting(VsumResponse::getId).containsExactly(1L, 2L);
     assertThat(result)
@@ -538,585 +630,53 @@ class VsumServiceTest {
 
   @Test
   void update_throwsNotFound_whenNotOwnedOrMissing() {
-    String email = "u@ex.com";
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(7L, email))
+    Long callerId = CALLER_ID;
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            7L, callerId))
         .thenReturn(Optional.empty());
 
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
 
-    assertThatThrownBy(() -> service.update(email, 7L, put))
+    assertThatThrownBy(() -> service.update(callerId, 7L, put))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
-    verifyNoInteractions(
-        metaModelRelationRepository,
-        metaModelRelationService,
-        vsumMetaModelRepository,
-        vsumMetaModelService,
-        vsumHistoryService);
+    verifyNoInteractions(vsumSyncService, vsumMetaModelRepository, vsumHistoryService);
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
-  void update_removesRelations_whenPairsMissingInDesired_andWritesHistory() {
+  void update_delegatesTheSyncToVsumSyncService_withHistory() {
+    Long callerId = CALLER_ID;
     Vsum vsum = new Vsum();
     vsum.setId(1L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(1L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    MetaModel a = clonedMetaModel(10L, 100L);
-    MetaModel b = clonedMetaModel(20L, 200L);
-    MetaModel c = clonedMetaModel(30L, 300L);
-    MetaModel d = clonedMetaModel(40L, 400L);
-
-    MetaModelRelation relAB = metaModelRelation(vsum, a, b, 999L);
-    MetaModelRelation relCD = metaModelRelation(vsum, c, d);
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of(relAB, relCD));
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
+    User member = new User();
+    member.setId(callerId);
+    VsumUser vsumUser = vsumUser(vsum, member);
+    vsumUser.setRole(VsumRole.MEMBER);
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, callerId))
+        .thenReturn(Optional.of(vsumUser));
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelRelationRequests(List.of(new MetaModelRelationRequest(100L, 200L, 999L)));
+    when(vsumSyncService.applySyncChanges(vsum, member, put, true)).thenReturn(vsum);
 
-    Vsum result = service.update(email, 1L, put);
+    Vsum result = service.update(callerId, 1L, put);
 
-    verify(metaModelRelationService).delete(List.of(relCD));
-    verify(metaModelRelationService)
-        .delete(
-            argThat((List<MetaModelRelation> list) -> list.size() == 1 && list.contains(relCD)));
-    assertThat(result.getMetaModelRelations()).isEmpty();
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-    assertThat(result.getMetaModelRelations()).isEmpty();
+    assertThat(result).isSameAs(vsum);
+    verify(applicationEventPublisher).publishEvent(new VsumChangedByUserEvent(1L));
+    verifyNoMoreInteractions(applicationEventPublisher);
   }
 
   @Test
-  void update_createsRelations_whenNewPairsAppear_andWritesHistory() {
-    Vsum vsum = new Vsum();
-    vsum.setId(2L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(2L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    MetaModelRelationRequest req = new MetaModelRelationRequest(100L, 200L, 777L);
+  void update_throwsAccessDenied_whenViewer() {
+    Long callerId = CALLER_ID;
+    givenVsumMember(callerId, new Vsum(), VsumRole.VIEWER);
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelRelationRequests(List.of(req));
 
-    service.update(email, 2L, put);
-
-    verify(metaModelRelationService).create(vsum, List.of(req));
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_removesVsumMetaModels_notInDesiredList_andWritesHistory() {
-    Vsum vsum = new Vsum();
-    vsum.setId(3L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(3L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    MetaModel mm10 = clonedMetaModel(1000L, 10L);
-    MetaModel mm20 = clonedMetaModel(2000L, 20L);
-    MetaModel mm30 = clonedMetaModel(3000L, 30L);
-    VsumMetaModel v10 = vsumMetaModel(vsum, mm10);
-    VsumMetaModel v20 = vsumMetaModel(vsum, mm20);
-    VsumMetaModel v30 = vsumMetaModel(vsum, mm30);
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of(v10, v20, v30));
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelIds(List.of(10L, 30L));
-
-    Vsum result = service.update(email, 3L, put);
-
-    verify(vsumMetaModelService).delete(vsum, List.of(v20));
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-    assertThat(result.getVsumMetaModels()).doesNotContain(v20);
-  }
-
-  @Test
-  void update_addsVsumMetaModels_whenNewIdsAppear_andWritesHistory() {
-    Vsum vsum = new Vsum();
-    vsum.setId(4L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(4L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    MetaModel mm11 = clonedMetaModel(1011L, 11L);
-    MetaModel mm12 = clonedMetaModel(1012L, 12L);
-    VsumMetaModel v11 = vsumMetaModel(vsum, mm11);
-    VsumMetaModel v12 = vsumMetaModel(vsum, mm12);
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of(v11, v12));
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelIds(List.of(11L, 12L, 13L));
-
-    service.update(email, 4L, put);
-
-    verify(vsumMetaModelService).create(vsum, Set.of(13L));
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_mixedChanges_relationsAndMetaModels_andWritesHistoryOnce() {
-    Vsum vsum = new Vsum();
-    vsum.setId(5L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    String email = "u@ex.com";
-    User owner = new User();
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(5L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    MetaModel m41 = clonedMetaModel(1041L, 41L);
-    MetaModel m42 = clonedMetaModel(1042L, 42L);
-    VsumMetaModel v41 = vsumMetaModel(vsum, m41);
-    VsumMetaModel v42 = vsumMetaModel(vsum, m42);
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of(v41, v42));
-
-    MetaModel s10 = clonedMetaModel(10L, 10L);
-    MetaModel t20 = clonedMetaModel(20L, 20L);
-    MetaModel s30 = clonedMetaModel(30L, 30L);
-    MetaModel t40 = clonedMetaModel(40L, 40L);
-    MetaModelRelation r10And20 = metaModelRelation(vsum, s10, t20, 111L);
-    MetaModelRelation r30And40 = metaModelRelation(vsum, s30, t40);
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of(r10And20, r30And40));
-
-    MetaModelRelationRequest addRelationReq = new MetaModelRelationRequest(50L, 60L, 909L);
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelRelationRequests(
-        List.of(new MetaModelRelationRequest(10L, 20L, 111L), addRelationReq));
-    put.setMetaModelIds(List.of(41L, 43L));
-
-    service.update(email, 5L, put);
-
-    verify(vsumMetaModelService).delete(vsum, List.of(v42));
-    verify(vsumMetaModelService).create(vsum, Set.of(43L));
-    verify(metaModelRelationService).delete(List.of(r30And40));
-    verify(metaModelRelationService).create(vsum, List.of(addRelationReq));
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_noChanges_noSideEffects_exceptSave_andNoHistory() {
-    Vsum vsum = new Vsum();
-    vsum.setId(6L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(6L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    MetaModel m1 = clonedMetaModel(101L, 1L);
-    MetaModel m2 = clonedMetaModel(102L, 2L);
-    VsumMetaModel v1 = vsumMetaModel(vsum, m1);
-    VsumMetaModel v2 = vsumMetaModel(vsum, m2);
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of(v1, v2));
-
-    MetaModel s1 = clonedMetaModel(1L, 1L);
-    MetaModel t2 = clonedMetaModel(2L, 2L);
-    MetaModelRelation r12 = metaModelRelation(vsum, s1, t2, 555L);
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of(r12));
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelIds(List.of(1L, 2L));
-    put.setMetaModelRelationRequests(List.of(new MetaModelRelationRequest(1L, 2L, 555L)));
-
-    service.update(email, 6L, put);
-
-    verify(vsumMetaModelService, never()).delete(any(), any());
-    verify(vsumMetaModelService, never()).create(any(), any());
-    verify(metaModelRelationService, never()).delete(any());
-    verify(metaModelRelationService, never()).create(any(), any());
-    verify(metaModelRelationService, never()).update(any(), any());
-    verify(vsumHistoryService, never()).create(any(), any());
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_updatesRelation_whenSamePairHasDifferentReactionFile_andWritesHistory() {
-    Vsum vsum = new Vsum();
-    vsum.setId(61L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(61L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    MetaModel s1 = clonedMetaModel(1L, 1L);
-    MetaModel t2 = clonedMetaModel(2L, 2L);
-    MetaModelRelation r12 = metaModelRelation(vsum, s1, t2, 555L);
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of(r12));
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    MetaModelRelationRequest updated = new MetaModelRelationRequest(1L, 2L, 777L);
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelRelationRequests(List.of(updated));
-
-    when(metaModelRelationService.update(eq(vsum), any())).thenReturn(Map.of(updated, r12));
-
-    service.update(email, 61L, put);
-
-    verify(metaModelRelationService, never()).delete(any());
-    verify(metaModelRelationService, never()).create(any(), any());
-    verify(metaModelRelationService).update(eq(vsum), eq(Map.of(updated, r12)));
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(fineGranularMetaModelRelationService).update(eq(email), eq(Map.of(updated, r12)), any());
-  }
-
-  @Test
-  void update_syncsFineGranularAndViewsTogether_andWritesHistoryOnce() {
-    Vsum vsum = new Vsum();
-    vsum.setId(80L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(80L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    MetaModel s1 = clonedMetaModel(1L, 1L);
-    MetaModel t2 = clonedMetaModel(2L, 2L);
-    MetaModelRelation r12 = metaModelRelation(vsum, s1, t2, 555L);
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of(r12));
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
-    when(vsumViewRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    FineGranularMetaModelRelationRequest fgReq =
-        new FineGranularMetaModelRelationRequest(null, "Component", "Class", 14L, null);
-    MetaModelRelationRequest updated = new MetaModelRelationRequest(1L, 2L, 555L);
-    updated.getFineGranularMetaModelRelationSet().add(fgReq);
-
-    VsumView createdView = new VsumView();
-    createdView.setId(991L);
-    when(vsumViewService.create(vsum, 90L)).thenReturn(createdView);
-    when(metaModelRelationService.update(eq(vsum), any())).thenReturn(Map.of(updated, r12));
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelRelationRequests(List.of(updated));
-    put.setViewRequests(
-        List.of(ViewRequest.builder().fileStorageId(90L).metaModelIds(List.of(1L, 2L)).build()));
-
-    service.update(email, 80L, put);
-
-    verify(metaModelRelationService).update(eq(vsum), eq(Map.of(updated, r12)));
-    verify(fineGranularMetaModelRelationService).update(eq(email), eq(Map.of(updated, r12)), any());
-    verify(vsumViewService).create(vsum, 90L);
-    verify(vsumHistoryService, times(1)).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_clearsAll_whenRequestListsAreNull_orEmpty_andWritesHistory() {
-    Vsum vsum = new Vsum();
-    vsum.setId(7L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(7L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    MetaModel mm10 = clonedMetaModel(1000L, 10L);
-    MetaModel mm20 = clonedMetaModel(2000L, 20L);
-    VsumMetaModel v10 = vsumMetaModel(vsum, mm10);
-    VsumMetaModel v20 = vsumMetaModel(vsum, mm20);
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of(v10, v20));
-
-    MetaModel s1 = clonedMetaModel(11L, 11L);
-    MetaModel t2 = clonedMetaModel(22L, 22L);
-    MetaModelRelation r = metaModelRelation(vsum, s1, t2);
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of(r));
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setMetaModelIds(null);
-    put.setMetaModelRelationRequests(null);
-
-    service.update(email, 7L, put);
-
-    verify(vsumMetaModelService)
-        .delete(eq(vsum), argThat(list -> list.size() == 2 && list.containsAll(List.of(v10, v20))));
-    verify(metaModelRelationService).delete(List.of(r));
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_createsViews_whenNewViewAppears_andWritesHistory() {
-    Vsum vsum = new Vsum();
-    vsum.setId(70L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(70L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
-    when(vsumViewRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    VsumView createdView = new VsumView();
-    createdView.setId(991L);
-    when(vsumViewService.create(vsum, 90L)).thenReturn(createdView);
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setViewRequests(
-        List.of(
-            ViewRequest.builder()
-                .fileStorageId(90L)
-                .metaModelIds(List.of(3L, 1L, 3L, 2L))
-                .build()));
-
-    service.update(email, 70L, put);
-
-    verify(vsumViewService).create(vsum, 90L);
-    verify(vsumViewMetaModelService)
-        .create(
-            argThat(view -> view != null && Long.valueOf(991L).equals(view.getId())),
-            argThat(ids -> ids.equals(Set.of(1L, 2L, 3L))));
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_deletesViews_whenExistingViewIsRemoved_andWritesHistory() {
-    Vsum vsum = new Vsum();
-    vsum.setId(71L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(71L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    VsumView existingView = new VsumView();
-    existingView.setId(10L);
-    FileStorage viewFile = new FileStorage();
-    viewFile.setId(50L);
-    existingView.setFileStorage(viewFile);
-
-    when(vsumViewRepository.findAllByVsum(vsum)).thenReturn(List.of(existingView));
-
-    VsumViewMetaModel vm1 = new VsumViewMetaModel();
-    vm1.setMetaModel(clonedMetaModel(1001L, 1L));
-    vm1.setVsumView(existingView);
-    VsumViewMetaModel vm2 = new VsumViewMetaModel();
-    vm2.setMetaModel(clonedMetaModel(1002L, 2L));
-    vm2.setVsumView(existingView);
-    when(vsumViewMetaModelRepository.findAllByVsumViewIn(List.of(existingView)))
-        .thenReturn(List.of(vm1, vm2));
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setViewRequests(List.of());
-
-    service.update(email, 71L, put);
-
-    verify(vsumViewMetaModelService).deleteByVsumView(existingView);
-    verify(vsumViewService).delete(vsum, existingView);
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_doesNotTouchViews_whenDesiredMatchesExistingAfterNormalization() {
-    Vsum vsum = new Vsum();
-    vsum.setId(72L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(72L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    VsumView existingView = new VsumView();
-    existingView.setId(11L);
-    FileStorage viewFile = new FileStorage();
-    viewFile.setId(60L);
-    existingView.setFileStorage(viewFile);
-    when(vsumViewRepository.findAllByVsum(vsum)).thenReturn(List.of(existingView));
-
-    VsumViewMetaModel vm1 = new VsumViewMetaModel();
-    vm1.setMetaModel(clonedMetaModel(2001L, 1L));
-    vm1.setVsumView(existingView);
-    VsumViewMetaModel vm2 = new VsumViewMetaModel();
-    vm2.setMetaModel(clonedMetaModel(2002L, 2L));
-    vm2.setVsumView(existingView);
-    when(vsumViewMetaModelRepository.findAllByVsumViewIn(List.of(existingView)))
-        .thenReturn(List.of(vm1, vm2));
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setViewRequests(
-        List.of(
-            ViewRequest.builder()
-                .fileStorageId(60L)
-                .metaModelIds(Arrays.asList(2L, 1L, 2L, null))
-                .build()));
-
-    service.update(email, 72L, put);
-
-    verify(vsumViewService, never()).create(any(), anyLong());
-    verify(vsumViewService, never()).delete(any(), any());
-    verify(vsumViewMetaModelService, never()).create(any(), any());
-    verify(vsumViewMetaModelService, never()).deleteByVsumView(any());
-    verify(vsumHistoryService, never()).create(any(), any());
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void update_ignoresInvalidViewRequests_andCreatesOnlyValidOnes() {
-    Vsum vsum = new Vsum();
-    vsum.setId(73L);
-    vsum.setMetaModelRelations(new java.util.HashSet<>());
-    vsum.setVsumMetaModels(new java.util.HashSet<>());
-
-    User owner = new User();
-    String email = "u@ex.com";
-    owner.setEmail(email);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(73L, email))
-        .thenReturn(Optional.of(vsumUser(vsum, owner)));
-
-    when(metaModelRelationRepository.findAllByVsum(vsum)).thenReturn(List.of());
-    when(vsumMetaModelRepository.findAllByVsum(vsum)).thenReturn(List.of());
-    when(vsumViewRepository.findAllByVsum(vsum)).thenReturn(List.of());
-
-    VsumView createdView = new VsumView();
-    createdView.setId(992L);
-    when(vsumViewService.create(vsum, 72L)).thenReturn(createdView);
-
-    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
-    put.setViewRequests(
-        Arrays.asList(
-            null,
-            ViewRequest.builder().fileStorageId(null).metaModelIds(List.of(1L, 2L)).build(),
-            ViewRequest.builder().fileStorageId(71L).metaModelIds(null).build(),
-            ViewRequest.builder()
-                .fileStorageId(71L)
-                .metaModelIds(Collections.singletonList(null))
-                .build(),
-            ViewRequest.builder()
-                .fileStorageId(72L)
-                .metaModelIds(Arrays.asList(5L, null, 4L, 5L))
-                .build()));
-
-    service.update(email, 73L, put);
-
-    verify(vsumViewService).create(vsum, 72L);
-    verify(vsumViewMetaModelService)
-        .create(
-            argThat(view -> view != null && Long.valueOf(992L).equals(view.getId())),
-            argThat(ids -> ids.equals(Set.of(4L, 5L))));
-    verify(vsumHistoryService).create(vsum, owner);
-    verify(vsumRepository).save(vsum);
-  }
-
-  @Test
-  void delete_invokesSubservices_forEachOldVsum_andUses30DayCutoff() {
-    Vsum a = new Vsum();
-    a.setId(1L);
-    Vsum b = new Vsum();
-    b.setId(2L);
-
-    when(vsumRepository.findAllByRemovedAtBefore(any(Instant.class))).thenReturn(List.of(a, b));
-
-    job.delete();
-
-    ArgumentCaptor<Instant> cutoffCap = ArgumentCaptor.forClass(Instant.class);
-    verify(vsumRepository).findAllByRemovedAtBefore(cutoffCap.capture());
-
-    Instant cutoff = cutoffCap.getValue();
-    long days = ChronoUnit.DAYS.between(cutoff, Instant.now());
-    assertThat(days).isBetween(29L, 31L);
-
-    verify(vsumUserService, times(1))
-        .delete(argThat(v -> v != null && Long.valueOf(1L).equals(v.getId())));
-    verify(vsumUserService, times(1))
-        .delete(argThat(v -> v != null && Long.valueOf(2L).equals(v.getId())));
-
-    verify(vsumMetaModelService, times(1))
-        .delete(argThat(v -> v != null && Long.valueOf(1L).equals(v.getId())));
-    verify(vsumMetaModelService, times(1))
-        .delete(argThat(v -> v != null && Long.valueOf(2L).equals(v.getId())));
-
-    verify(metaModelRelationService, times(1))
-        .deleteByVsum(argThat(v -> v != null && Long.valueOf(1L).equals(v.getId())));
-    verify(metaModelRelationService, times(1))
-        .deleteByVsum(argThat(v -> v != null && Long.valueOf(2L).equals(v.getId())));
-
-    verify(vsumHistoryService, times(1))
-        .delete(argThat(v -> v != null && Long.valueOf(1L).equals(v.getId())));
-    verify(vsumHistoryService, times(1))
-        .delete(argThat(v -> v != null && Long.valueOf(2L).equals(v.getId())));
-    verifyNoMoreInteractions(
-        vsumUserService, vsumMetaModelService, metaModelRelationService, vsumHistoryService);
-  }
-
-  @Test
-  void delete_whenNoOldVsums_doesNothing() {
-    when(vsumRepository.findAllByRemovedAtBefore(any(Instant.class))).thenReturn(List.of());
-
-    job.delete();
-
-    verify(vsumRepository).findAllByRemovedAtBefore(any(Instant.class));
-    verifyNoInteractions(vsumUserService, vsumMetaModelService, metaModelRelationService);
+    assertThatThrownBy(() -> service.update(callerId, 1L, put))
+        .isInstanceOf(AccessDeniedException.class);
+    verifyNoInteractions(vsumSyncService);
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
@@ -1129,8 +689,8 @@ class VsumServiceTest {
     VsumUser u1 = VsumUser.builder().vsum(vsum1).build();
     VsumUser u2 = VsumUser.builder().vsum(vsum2).build();
 
-    String callerEmail = "user@x.test";
-    when(vsumUserRepository.findAllByUser_EmailAndVsum_RemovedAtIsNotNull(callerEmail, pageable))
+    Long callerId = CALLER_ID;
+    when(vsumUserRepository.findAllByUser_IdAndVsum_RemovedAtIsNotNull(callerId, pageable))
         .thenReturn(List.of(u1, u2));
 
     when(vsumMapper.toVsumResponse(any(Vsum.class)))
@@ -1142,11 +702,11 @@ class VsumServiceTest {
               return resp;
             });
 
-    List<VsumResponse> result = service.findAllRemoved(callerEmail, pageable);
+    List<VsumResponse> result = service.findAllRemoved(callerId, pageable);
 
     assertThat(result).hasSize(2);
     verify(vsumUserRepository, times(1))
-        .findAllByUser_EmailAndVsum_RemovedAtIsNotNull(callerEmail, pageable);
+        .findAllByUser_IdAndVsum_RemovedAtIsNotNull(callerId, pageable);
     verify(vsumMapper, times(2)).toVsumResponse(any(Vsum.class));
   }
 
@@ -1155,13 +715,13 @@ class VsumServiceTest {
     Vsum entity = new Vsum();
     entity.setId(42L);
     entity.setRemovedAt(Instant.now());
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            42L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            42L, callerId))
         .thenReturn(Optional.of(entity));
     when(vsumRepository.save(any(Vsum.class))).thenAnswer(inv -> inv.getArgument(0));
 
-    service.recovery(email, 42L);
+    service.recovery(callerId, 42L);
 
     assertThat(entity.getRemovedAt()).isNull();
     verify(vsumRepository).save(entity);
@@ -1169,12 +729,12 @@ class VsumServiceTest {
 
   @Test
   void recovery_throwsNotFound_whenMissing() {
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            99L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            99L, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.recovery(email, 99L))
+    assertThatThrownBy(() -> service.recovery(callerId, 99L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
@@ -1182,261 +742,410 @@ class VsumServiceTest {
   }
 
   @Test
-  void deletePermanently_runsTheCleanupOfTheScheduledJob_whenOwnedAndInTrash() {
+  void deletePermanently_deletesTheProjectDataAndPublishesTheRemoval_whenOwnedAndInTrash() {
     Vsum entity = new Vsum();
     entity.setId(42L);
     entity.setRemovedAt(Instant.now());
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            42L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            42L, callerId))
         .thenReturn(Optional.of(entity));
 
-    service.deletePermanently(email, 42L);
+    service.deletePermanently(callerId, 42L);
 
-    // Views and relations reference the meta-model copies, so they must go first.
-    InOrder order =
-        inOrder(vsumViewService, metaModelRelationService, vsumMetaModelService, vsumBuildService);
-    order.verify(vsumViewService).deleteByVsum(entity);
-    order.verify(metaModelRelationService).deleteByVsum(entity);
-    order.verify(vsumMetaModelService).delete(entity);
-    order.verify(vsumBuildService).deleteByVsum(entity);
-    verify(vsumHistoryService).delete(entity);
-    verify(vsumUserService).delete(entity);
-  }
-
-  @Test
-  void deletePermanently_detachesDeletedChildrenBeforeTheNextStep_soAFlushCannotRestoreThem() {
-    Vsum entity = new Vsum();
-    entity.setId(43L);
-    entity.setRemovedAt(Instant.now());
-    entity.getVsumUsers().add(new VsumUser());
-    entity.getVsumMetaModels().add(new VsumMetaModel());
-    entity.getMetaModelRelations().add(new MetaModelRelation());
-    entity.getViews().add(new VsumView());
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            43L, email))
-        .thenReturn(Optional.of(entity));
-
-    // Each step runs queries that flush the persistence context, and the flush cascades from the
-    // Vsum to whatever its collections still hold. So the children deleted by the previous step
-    // must already be gone from the Vsum when the next step starts.
-    doAnswer(
-            inv -> {
-              assertThat(entity.getVsumUsers()).isEmpty();
-              return null;
-            })
-        .when(vsumViewService)
-        .deleteByVsum(entity);
-    doAnswer(
-            inv -> {
-              assertThat(entity.getViews()).isEmpty();
-              return null;
-            })
-        .when(metaModelRelationService)
-        .deleteByVsum(entity);
-    doAnswer(
-            inv -> {
-              assertThat(entity.getMetaModelRelations()).isEmpty();
-              return null;
-            })
-        .when(vsumMetaModelService)
-        .delete(entity);
-    doAnswer(
-            inv -> {
-              assertThat(entity.getVsumMetaModels()).isEmpty();
-              return null;
-            })
-        .when(vsumBuildService)
-        .deleteByVsum(entity);
-
-    service.deletePermanently(email, 43L);
-
-    verify(vsumBuildService).deleteByVsum(entity);
+    verify(vsumCleanupService).deleteProjectData(entity);
+    verify(applicationEventPublisher).publishEvent(new VsumRemovedEvent(42L));
+    verifyNoMoreInteractions(applicationEventPublisher);
   }
 
   @Test
   void deletePermanently_throwsNotFound_whenNotOwnedOrNotInTrash() {
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            99L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            99L, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.deletePermanently(email, 99L))
+    assertThatThrownBy(() -> service.deletePermanently(callerId, 99L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
-    verifyNoInteractions(
-        vsumHistoryService,
-        vsumUserService,
-        vsumMetaModelService,
-        metaModelRelationService,
-        vsumBuildService);
+    verifyNoInteractions(vsumCleanupService, applicationEventPublisher);
   }
 
   @Test
-  void getJarfat_shouldReturnTheJarOfTheBuildPipeline() {
-    byte[] jarBytes = "FAKEJAR".getBytes(StandardCharsets.UTF_8);
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID)).thenReturn(jarBytes);
+  void updateMetaModelEcore_requestsValidationOnlyAfterTheCommit() {
+    givenEditableMetaModel();
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
 
-    assertThat(service.getJarfat(BUILD_EMAIL, BUILD_ID)).isEqualTo(jarBytes);
+    transaction.executeWithoutResult(
+        status -> {
+          service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>");
+          verifyNoInteractions(vsumValidationService);
+        });
+
+    verify(vsumValidationService).requestValidation(1L);
   }
 
   @Test
-  void getJarfat_shouldPropagateBuildPipelineFailures() {
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID))
-        .thenThrow(new org.springframework.security.access.AccessDeniedException("no"));
+  void updateMetaModelEcore_doesNotRequestValidation_whenTheTransactionRollsBack() {
+    givenEditableMetaModel();
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
 
-    assertThatThrownBy(() -> service.getJarfat(BUILD_EMAIL, BUILD_ID))
-        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+    transaction.executeWithoutResult(
+        status -> {
+          service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>");
+          status.setRollbackOnly();
+        });
+
+    verifyNoInteractions(vsumValidationService);
   }
 
   @Test
-  void createDeploymentBundle_shouldContainTheBuiltJar() throws IOException {
-    byte[] jarBytes = authorizeBuildableVsum();
+  void updateMetaModelEcore_doesNotRequestValidation_whenTheUpdateFails() {
+    MetaModel projectMetaModel = givenEditableMetaModel();
+    doThrow(new SetupServiceException("genmodel"))
+        .when(metaModelService)
+        .updateProjectEcore(projectMetaModel, "<edited/>".getBytes(StandardCharsets.UTF_8));
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
 
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
+    assertThatThrownBy(
+            () ->
+                transaction.executeWithoutResult(
+                    status -> service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>")))
+        .isInstanceOf(SetupServiceException.class);
 
-    assertThat(entries).containsKey(JAR_ENTRY_NAME);
-    assertThat(entries.get(JAR_ENTRY_NAME)).isEqualTo(jarBytes);
+    verifyNoInteractions(vsumValidationService);
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
-  void createDeploymentBundle_shouldContainEveryFileOfTheDeploymentPackage()
-      throws IOException, URISyntaxException {
-    authorizeBuildableVsum();
+  void updateMetaModelEcore_doesNotRequestValidation_withoutATransaction() {
+    givenEditableMetaModel();
 
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
+    service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>");
 
-    assertThat(entries).containsOnlyKeys(expectedBundleEntryNames());
+    verifyNoInteractions(vsumValidationService);
   }
 
   @Test
-  void createDeploymentBundle_shouldKeepTheLauncherScriptsExecutable() throws IOException {
-    authorizeBuildableVsum();
+  void updateMetaModelEcore_keepsTheCommittedSave_whenRequestingValidationFails() {
+    givenEditableMetaModel();
+    doThrow(new IllegalStateException("executor gone"))
+        .when(vsumValidationService)
+        .requestValidation(1L);
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
 
-    byte[] bundle = service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID);
+    transaction.executeWithoutResult(
+        status -> service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>"));
 
-    Path archive = writeToTempFile(bundle);
-    Map<String, String> env = new HashMap<>();
-    env.put("enablePosixFileAttributes", "true");
-    Set<PosixFilePermission> ownerOnly = PosixFilePermissions.fromString("rwx------");
-    try (FileSystem zip = FileSystems.newFileSystem(archive, env)) {
-      assertThat(Files.getPosixFilePermissions(zip.getPath("run.sh")))
-          .containsExactlyInAnyOrderElementsOf(ownerOnly);
-      assertThat(Files.getPosixFilePermissions(zip.getPath("run.command")))
-          .containsExactlyInAnyOrderElementsOf(ownerOnly);
+    verify(vsumValidationService).requestValidation(1L);
+  }
+
+  @Test
+  void updateMetaModelName_requestsValidationAfterTheCommit_whenTheNameChanged() {
+    Vsum vsum = new Vsum();
+    givenVsumMember(EDITOR_ID, vsum, VsumRole.OWNER);
+    VsumMetaModel vsumMetaModel = vsumMetaModel(vsum, clonedMetaModel(101L, 10L));
+    vsumMetaModel.setName("Old");
+    when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
+        .thenReturn(Optional.of(vsumMetaModel));
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
+
+    transaction.executeWithoutResult(
+        status -> service.updateMetaModelName(EDITOR_ID, 1L, 10L, "New"));
+
+    verify(vsumValidationService).requestValidation(1L);
+  }
+
+  @Test
+  void updateMetaModelName_doesNotRequestValidation_whenTheNameIsUnchanged() {
+    Vsum vsum = new Vsum();
+    givenVsumMember(EDITOR_ID, vsum, VsumRole.MEMBER);
+    VsumMetaModel vsumMetaModel = vsumMetaModel(vsum, clonedMetaModel(101L, 10L));
+    vsumMetaModel.setName("Same");
+    when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
+        .thenReturn(Optional.of(vsumMetaModel));
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
+
+    transaction.executeWithoutResult(
+        status -> service.updateMetaModelName(EDITOR_ID, 1L, 10L, "Same"));
+
+    verifyNoInteractions(vsumValidationService);
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void update_requestsValidationAfterTheCommitOfTheSyncChanges() {
+    Vsum vsum = new Vsum();
+    vsum.setId(1L);
+    User member = new User();
+    VsumUser vsumUser = vsumUser(vsum, member);
+    vsumUser.setRole(VsumRole.MEMBER);
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, EDITOR_ID))
+        .thenReturn(Optional.of(vsumUser));
+    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
+    when(vsumSyncService.applySyncChanges(vsum, member, put, true)).thenReturn(vsum);
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
+
+    transaction.executeWithoutResult(
+        status -> {
+          service.update(EDITOR_ID, 1L, put);
+          verifyNoInteractions(vsumValidationService);
+        });
+
+    verify(vsumValidationService).requestValidation(1L);
+  }
+
+  @Test
+  void update_doesNotRequestValidation_whenTheSyncTransactionRollsBack() {
+    Vsum vsum = new Vsum();
+    User member = new User();
+    VsumUser vsumUser = vsumUser(vsum, member);
+    vsumUser.setRole(VsumRole.MEMBER);
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, EDITOR_ID))
+        .thenReturn(Optional.of(vsumUser));
+    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
+    when(vsumSyncService.applySyncChanges(vsum, member, put, true)).thenReturn(vsum);
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
+
+    transaction.executeWithoutResult(
+        status -> {
+          service.update(EDITOR_ID, 1L, put);
+          status.setRollbackOnly();
+        });
+
+    verifyNoInteractions(vsumValidationService);
+  }
+
+  @Test
+  void findVsumWithDetailsForService_returnsTheDetails_withoutMembershipCheckAndRole() {
+    Vsum vsum = new Vsum();
+    vsum.setId(79L);
+    when(vsumRepository.findByIdAndRemovedAtIsNull(79L)).thenReturn(Optional.of(vsum));
+    VsumMetaModelResponse base = new VsumMetaModelResponse();
+    when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(base);
+
+    VsumMetaModelResponse result = service.findVsumWithDetailsForService(79L);
+
+    assertThat(result).isSameAs(base);
+    assertThat(result.getRole()).isNull();
+    assertThat(result.getUserId()).isNull();
+    assertThat(result.getMetaModels()).isNotNull().isEmpty();
+    assertThat(result.getMetaModelsRelation()).isNotNull().isEmpty();
+    assertThat(result.getViews()).isNotNull().isEmpty();
+    verifyNoInteractions(userRepository, vsumUserRepository);
+  }
+
+  @Test
+  void findVsumWithDetailsForService_listsRemovedMetaModelsAndRelations() {
+    Vsum vsum = new Vsum();
+    vsum.setId(79L);
+    when(vsumRepository.findByIdAndRemovedAtIsNull(79L)).thenReturn(Optional.of(vsum));
+    when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(new VsumMetaModelResponse());
+    MetaModel copy = MetaModel.builder().id(100L).name("library name").build();
+    VsumMetaModel removed =
+        VsumMetaModel.builder().vsum(vsum).metaModel(copy).name("project name").build();
+    when(vsumMetaModelRepository.findRemovedByVsumId(79L)).thenReturn(List.of(removed));
+    MetaModelResponse copyResponse = new MetaModelResponse();
+    when(metaModelMapper.toMetaModelResponse(copy)).thenReturn(copyResponse);
+    MetaModelRelation removedRelation = MetaModelRelation.builder().id(5L).build();
+    when(metaModelRelationRepository.findRemovedByVsumId(79L)).thenReturn(List.of(removedRelation));
+    MetaModelRelationResponse relationResponse = new MetaModelRelationResponse();
+    when(metaModelRelationMapper.toMetaModelRelationResponse(
+            removedRelation, lowCodeReactionRequestMapper))
+        .thenReturn(relationResponse);
+
+    VsumMetaModelResponse result = service.findVsumWithDetailsForService(79L);
+
+    assertThat(result.getRemovedMetaModels()).containsExactly(copyResponse);
+    assertThat(copyResponse.getName()).isEqualTo("project name");
+    assertThat(result.getRemovedMetaModelsRelation()).containsExactly(relationResponse);
+  }
+
+  @Test
+  void findVsumWithDetails_doesNotListRemovedMetaModels() {
+    User user = new User();
+    user.setId(7L);
+    Vsum vsum = new Vsum();
+    vsum.setId(79L);
+    VsumUser member = vsumUser(vsum, user);
+    member.setRole(VsumRole.MEMBER);
+    vsum.setVsumUsers(java.util.Set.of(member));
+    when(userRepository.findByIdAndRemovedAtIsNull(7L)).thenReturn(Optional.of(user));
+    when(vsumRepository.findByIdAndRemovedAtIsNull(79L)).thenReturn(Optional.of(vsum));
+    when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(new VsumMetaModelResponse());
+
+    VsumMetaModelResponse result = service.findVsumWithDetails(7L, 79L);
+
+    assertThat(result.getRemovedMetaModels()).isNull();
+    assertThat(result.getRemovedMetaModelsRelation()).isNull();
+    verifyNoInteractions(metaModelRelationRepository);
+  }
+
+  @Test
+  void findVsumWithDetailsForService_throwsNotFound_whenMissingOrRemoved() {
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.findVsumWithDetailsForService(1L))
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
+  }
+
+  @Test
+  void findMembersForService_returnsTheUserIdAndRoleOfEveryActiveUser() {
+    Vsum vsum = new Vsum();
+    vsum.setId(79L);
+    User owner = new User();
+    owner.setId(7L);
+    owner.setEmail("owner@ex.com");
+    User viewer = new User();
+    viewer.setId(12L);
+    viewer.setEmail("viewer@ex.com");
+    VsumUser ownerVsumUser = vsumUser(vsum, owner);
+    ownerVsumUser.setRole(VsumRole.OWNER);
+    VsumUser viewerVsumUser = vsumUser(vsum, viewer);
+    viewerVsumUser.setRole(VsumRole.VIEWER);
+    when(vsumRepository.existsByIdAndRemovedAtIsNull(79L)).thenReturn(true);
+    when(vsumUserRepository.findAllByVsum_IdAndUser_RemovedAtIsNull(79L))
+        .thenReturn(List.of(ownerVsumUser, viewerVsumUser));
+
+    List<VsumMemberAccessResponse> result = service.findMembersForService(79L);
+
+    assertThat(result)
+        .extracting(VsumMemberAccessResponse::getUserId, VsumMemberAccessResponse::getRole)
+        .containsExactly(tuple(7L, VsumRole.OWNER), tuple(12L, VsumRole.VIEWER));
+    verify(vsumRepository, never()).findByIdAndRemovedAtIsNull(any());
+  }
+
+  @Test
+  void findMembersForService_listsEveryUserOnce_withTheMostPrivilegedOfTheirRoles() {
+    Vsum vsum = new Vsum();
+    vsum.setId(79L);
+    User owner = new User();
+    owner.setId(7L);
+    User member = new User();
+    member.setId(9L);
+    User otherMember = new User();
+    otherMember.setId(12L);
+    when(vsumRepository.existsByIdAndRemovedAtIsNull(79L)).thenReturn(true);
+    when(vsumUserRepository.findAllByVsum_IdAndUser_RemovedAtIsNull(79L))
+        .thenReturn(
+            List.of(
+                vsumUser(vsum, member, VsumRole.VIEWER),
+                vsumUser(vsum, owner, VsumRole.OWNER),
+                vsumUser(vsum, otherMember, VsumRole.MEMBER),
+                vsumUser(vsum, member, VsumRole.MEMBER),
+                vsumUser(vsum, otherMember, VsumRole.VIEWER),
+                vsumUser(vsum, owner, VsumRole.MEMBER)));
+
+    List<VsumMemberAccessResponse> result = service.findMembersForService(79L);
+
+    assertThat(result)
+        .extracting(VsumMemberAccessResponse::getUserId, VsumMemberAccessResponse::getRole)
+        .containsExactly(
+            tuple(9L, VsumRole.MEMBER), tuple(7L, VsumRole.OWNER), tuple(12L, VsumRole.MEMBER));
+  }
+
+  @Test
+  void findMembersForService_throwsNotFound_withoutListingMembers_whenMissingOrRemoved() {
+    when(vsumRepository.existsByIdAndRemovedAtIsNull(1L)).thenReturn(false);
+
+    assertThatThrownBy(() -> service.findMembersForService(1L))
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
+    verifyNoInteractions(vsumUserRepository);
+  }
+
+  @Test
+  void updateForService_syncsAsTheOwner_andPassesTheWritebackSnapshotAsBeforeChange() {
+    User owner = new User();
+    owner.setEmail("owner@ex.com");
+    Vsum vsum = new Vsum();
+    vsum.setId(1L);
+    vsum.setUser(owner);
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(vsum));
+    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
+    ArgumentCaptor<Runnable> beforeChange = ArgumentCaptor.forClass(Runnable.class);
+    when(vsumSyncService.applySyncChanges(
+            eq(vsum),
+            eq(owner),
+            eq(put),
+            beforeChange.capture(),
+            eq(ReactionFileAccess.UPLOADED_BY_EDITORS)))
+        .thenReturn(vsum);
+
+    Vsum result = service.updateForService(1L, put);
+
+    assertThat(result).isSameAs(vsum);
+    verifyNoInteractions(vsumHistoryService);
+    beforeChange.getValue().run();
+    verify(vsumHistoryService).createBeforeCollaborationWriteback(vsum);
+    verifyNoMoreInteractions(vsumHistoryService);
+    verifyNoInteractions(vsumUserRepository);
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void updateForService_throwsNotFound_whenMissingOrRemoved() {
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.empty());
+    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
+
+    assertThatThrownBy(() -> service.updateForService(1L, put))
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
+    verifyNoInteractions(vsumHistoryService);
+    verifyNoInteractions(vsumSyncService);
+    verifyNoInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void updateForService_requestsValidationAfterTheCommit() {
+    Vsum vsum = new Vsum();
+    vsum.setUser(new User());
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(vsum));
+    VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
+    TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
+
+    transaction.executeWithoutResult(
+        status -> {
+          service.updateForService(1L, put);
+          verifyNoInteractions(vsumValidationService);
+        });
+
+    verify(vsumValidationService).requestValidation(1L);
+  }
+
+  private MetaModel givenEditableMetaModel() {
+    Vsum vsum = new Vsum();
+    givenVsumMember(EDITOR_ID, vsum, VsumRole.MEMBER);
+    MetaModel projectMetaModel = clonedMetaModel(101L, 10L);
+    when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
+        .thenReturn(Optional.of(vsumMetaModel(vsum, projectMetaModel)));
+    return projectMetaModel;
+  }
+
+  private static final class NoOpTransactionManager extends AbstractPlatformTransactionManager {
+
+    @Override
+    protected Object doGetTransaction() {
+      return new Object();
     }
-  }
 
-  @Test
-  void createDeploymentBundle_shouldShipDockerFilesThatRunTheJarEntry() throws IOException {
-    authorizeBuildableVsum();
-
-    Map<String, byte[]> entries = entriesOf(service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID));
-
-    String dockerfile = new String(entries.get("Dockerfile"), StandardCharsets.UTF_8);
-    String compose = new String(entries.get("docker-compose.yaml"), StandardCharsets.UTF_8);
-
-    // `docker build` fails if COPY names a file that is not in the archive next to the Dockerfile.
-    assertThat(dockerfile).contains("COPY " + JAR_ENTRY_NAME + " /app/" + JAR_ENTRY_NAME);
-    assertThat(dockerfile)
-        .contains("ENTRYPOINT [\"java\", \"-jar\", \"/app/" + JAR_ENTRY_NAME + "\"]");
-    // Without this the server binds to localhost inside the container and the port mapping is dead.
-    assertThat(dockerfile).contains("VITRUV_SERVER_HOST=0.0.0.0");
-    assertThat(compose).contains("build: .");
-    assertThat(compose).contains(":8080\"");
-    // Both files are consumed on Linux; a CRLF checkout must not leak into them.
-    assertThat(dockerfile).doesNotContain("\r");
-    assertThat(compose).doesNotContain("\r");
-  }
-
-  @Test
-  void createDeploymentBundle_shouldThrowAccessDenied_whenUserNotMember() {
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID))
-        .thenThrow(new org.springframework.security.access.AccessDeniedException("no"));
-
-    assertThatThrownBy(() -> service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID))
-        .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
-  }
-
-  @Test
-  void createDeploymentBundle_shouldThrowNotFound_whenNoReactions() {
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID))
-        .thenThrow(new NotFoundException("Reaction files"));
-
-    assertThatThrownBy(() -> service.createDeploymentBundle(BUILD_EMAIL, BUILD_ID))
-        .isInstanceOf(NotFoundException.class);
-  }
-
-  /**
-   * Stubs the build pipeline to return a fixed JAR for the test VSUM.
-   *
-   * @return the JAR bytes the pipeline is stubbed to return
-   */
-  private byte[] authorizeBuildableVsum() {
-    byte[] jarBytes = "FAKEJAR".getBytes(StandardCharsets.UTF_8);
-    when(vsumBuildService.buildAndWait(BUILD_EMAIL, BUILD_ID)).thenReturn(jarBytes);
-    return jarBytes;
-  }
-
-  /**
-   * Reads all entries of a ZIP archive held in memory.
-   *
-   * @param bundle the archive bytes
-   * @return the entry names mapped to their content
-   * @throws IOException if the archive cannot be read
-   */
-  private Map<String, byte[]> entriesOf(byte[] bundle) throws IOException {
-    Path archive = writeToTempFile(bundle);
-    Map<String, byte[]> entries = new HashMap<>();
-
-    try (FileSystem zip = FileSystems.newFileSystem(archive, Map.of())) {
-      for (Path root : zip.getRootDirectories()) {
-        try (Stream<Path> paths = Files.walk(root)) {
-          for (Path path : paths.filter(Files::isRegularFile).toList()) {
-            entries.put(root.relativize(path).toString(), Files.readAllBytes(path));
-          }
-        }
-      }
+    @Override
+    protected void doBegin(Object transaction, TransactionDefinition definition) {
+      // no real resource to begin; only the synchronization callbacks are under test
     }
 
-    return entries;
-  }
-
-  /**
-   * Lists the names the bundle is expected to hold: the JAR plus every file that currently lives in
-   * the {@code deployment} resource package.
-   *
-   * @return the expected entry names
-   * @throws IOException if the resource package cannot be read
-   * @throws URISyntaxException if the resource package location is not a valid URI
-   */
-  private String[] expectedBundleEntryNames() throws IOException, URISyntaxException {
-    Path deploymentPackage =
-        Path.of(getClass().getResource("/" + VsumService.BUNDLE_RESOURCE_ROOT).toURI());
-
-    try (Stream<Path> paths = Files.walk(deploymentPackage)) {
-      Set<String> names =
-          paths
-              .filter(Files::isRegularFile)
-              .map(path -> deploymentPackage.relativize(path).toString())
-              .collect(Collectors.toSet());
-      names.add(JAR_ENTRY_NAME);
-      return names.toArray(String[]::new);
+    @Override
+    protected void doCommit(DefaultTransactionStatus status) {
+      // nothing to commit; only the synchronization callbacks are under test
     }
-  }
 
-  /**
-   * Stores archive bytes in a temporary file so that they can be opened as a ZIP file system.
-   *
-   * @param bundle the archive bytes
-   * @return the path of the written file
-   * @throws IOException if the file cannot be written
-   */
-  private Path writeToTempFile(byte[] bundle) throws IOException {
-    Path archive = tempDir.resolve("bundle-" + bundle.length + ".zip");
-    Files.write(archive, bundle);
-    return archive;
+    @Override
+    protected void doRollback(DefaultTransactionStatus status) {
+      // nothing to roll back; only the synchronization callbacks are under test
+    }
   }
 }

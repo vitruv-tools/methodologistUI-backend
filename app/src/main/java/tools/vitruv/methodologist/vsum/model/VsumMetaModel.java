@@ -15,6 +15,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.SQLRestriction;
 import org.hibernate.annotations.UpdateTimestamp;
 
 /**
@@ -33,9 +34,16 @@ import org.hibernate.annotations.UpdateTimestamp;
  *   <li><b>name</b> — the meta model's project-specific name.
  *   <li><b>createdAt</b> — timestamp automatically set when the link is created.
  *   <li><b>updatedAt</b> — timestamp automatically updated when the link is modified.
- *   <li><b>removedAt</b> — optional timestamp indicating when the link was removed.
+ *   <li><b>removedAt</b> — when the meta model was removed from the VSUM; {@code null} while it is
+ *       part of it.
  * </ul>
+ *
+ * <p>A removed link keeps the VSUM's copy of the meta model, so adding the meta model back restores
+ * the copy with its changes. Queries and the VSUM's collection only see links that are not removed;
+ * {@link tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository} has native
+ * queries for removed ones.
  */
+@SQLRestriction("removed_at IS NULL")
 @Data
 @Builder
 @Entity
