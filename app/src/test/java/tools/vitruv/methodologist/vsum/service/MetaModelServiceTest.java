@@ -159,6 +159,7 @@ class MetaModelServiceTest {
     final MetaModelPostRequest request = req(10L);
     stubUser(callerId);
     final FileStorage ecore = stubEcore(callerId);
+    ecore.setSha256("ecore-sha");
     final byte[] generated = "generated-gen".getBytes();
     final FileStorage gen = stubGeneratedGenModel(callerId, ecore, generated);
 
@@ -174,6 +175,7 @@ class MetaModelServiceTest {
     assertThat(result.message()).isEqualTo(META_MODEL_CREATED_SUCCESSFULLY);
     assertThat(mapped.getEcoreFile()).isSameAs(ecore);
     assertThat(mapped.getGenModelFile()).isSameAs(gen);
+    assertThat(mapped.getGenModelEcoreSha256()).isEqualTo("ecore-sha");
     verify(setupServiceApiHandler).generateGenModelOrThrow(ecore);
     verify(fileStorageService)
         .storeFile(callerId, generated, "family.genmodel", null, FileEnumType.GEN_MODEL);
@@ -751,10 +753,12 @@ class MetaModelServiceTest {
     FileStorage originalEcore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     FileStorage newEcore = fs(11L, FileEnumType.ECORE, "new".getBytes());
     newEcore.setFilename("renamed.ecore");
+    newEcore.setSha256("new-sha");
     FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
     genModel.setFilename("family.genmodel");
     MetaModel metaModel = metaModel(1L, originalEcore, genModel);
     metaModel.setUser(caller);
+    metaModel.setGenModelEcoreSha256("old-sha");
 
     MetaModelPutRequest request = new MetaModelPutRequest();
     request.setEcoreFileId(newEcore.getId());
@@ -774,6 +778,7 @@ class MetaModelServiceTest {
     verify(fileStorageService).overwriteStoredContent(genModel, regenerated);
     assertThat(genModel.getFilename()).isEqualTo("renamed.genmodel");
     assertThat(metaModel.getGenModelFile()).isSameAs(genModel);
+    assertThat(metaModel.getGenModelEcoreSha256()).isEqualTo("new-sha");
   }
 
   private static MetaModel projectCopy(FileStorage ecoreFile, FileStorage genModelFile) {
@@ -788,22 +793,23 @@ class MetaModelServiceTest {
   }
 
   @Test
-  void updateProjectEcore_overwritesCopyAndRegeneratesGenModel() {
+  void updateProjectEcore_overwritesCopyWithoutGeneratingGenModel() {
     FileStorage ecore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     ecore.setFilename("family.ecore");
     FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
+    genModel.setFilename("family.genmodel");
     MetaModel projectMetaModel = projectCopy(ecore, genModel);
-    byte[] regenerated = "new-gen".getBytes();
-    when(setupServiceApiHandler.generateGenModelOrThrow(ecore)).thenReturn(regenerated);
+    projectMetaModel.setGenModelEcoreSha256("old-sha");
 
     boolean changed = metaModelService.updateProjectEcore(projectMetaModel, "new".getBytes());
 
     assertThat(changed).isTrue();
     verify(fileStorageService).overwriteStoredContent(ecore, "new".getBytes());
-    verify(fileStorageService).overwriteStoredContent(genModel, regenerated);
-    verify(fileStorageService, times(2)).overwriteStoredContent(any(), any());
+    verify(fileStorageService, times(1)).overwriteStoredContent(any(), any());
     verify(fileStorageService, never()).clone(any());
-    assertThat(genModel.getFilename()).isEqualTo("family.genmodel");
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
+    assertThat(projectMetaModel.getGenModelEcoreSha256()).isEqualTo("old-sha");
+    assertThat(genModel.getData()).isEqualTo("old-gen".getBytes());
     verify(metaModelRepository).save(projectMetaModel);
   }
 
@@ -816,14 +822,12 @@ class MetaModelServiceTest {
     when(fileStorageService.clone(library.getEcoreFile())).thenReturn(ecoreCopy);
     FileStorage genModelCopy = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
     when(fileStorageService.clone(library.getGenModelFile())).thenReturn(genModelCopy);
-    when(setupServiceApiHandler.generateGenModelOrThrow(ecoreCopy))
-        .thenReturn("new-gen".getBytes());
 
     metaModelService.updateProjectEcore(projectMetaModel, "new".getBytes());
 
     verify(fileStorageService).overwriteStoredContent(ecoreCopy, "new".getBytes());
-    verify(fileStorageService).overwriteStoredContent(genModelCopy, "new-gen".getBytes());
-    verify(fileStorageService, times(2)).overwriteStoredContent(any(), any());
+    verify(fileStorageService, times(1)).overwriteStoredContent(any(), any());
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
     assertThat(projectMetaModel.getEcoreFile()).isSameAs(ecoreCopy);
     assertThat(projectMetaModel.getGenModelFile()).isSameAs(genModelCopy);
   }
@@ -844,17 +848,112 @@ class MetaModelServiceTest {
   }
 
   @Test
-  void updateProjectEcore_propagatesSetupServiceFailure() {
+  void updateProjectEcore_savesEcoreTheSetupServiceWouldReject() {
     FileStorage ecore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     MetaModel projectMetaModel =
         projectCopy(ecore, fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes()));
-    when(setupServiceApiHandler.generateGenModelOrThrow(ecore))
+    when(setupServiceApiHandler.generateGenModelOrThrow(any()))
         .thenThrow(new SetupServiceException("invalid ecore"));
-    byte[] newEcore = "broken".getBytes();
 
-    assertThatThrownBy(() -> metaModelService.updateProjectEcore(projectMetaModel, newEcore))
+    boolean changed = metaModelService.updateProjectEcore(projectMetaModel, "broken".getBytes());
+
+    assertThat(changed).isTrue();
+    verify(fileStorageService).overwriteStoredContent(ecore, "broken".getBytes());
+    verify(metaModelRepository).save(projectMetaModel);
+  }
+
+  /**
+   * A GenModel file and the metamodel using it, generated from an Ecore with sha256 {@code old}.
+   */
+  private MetaModel metaModelWithGenModel(String currentEcoreSha) {
+    FileStorage ecore = fs(10L, FileEnumType.ECORE, "ecore".getBytes());
+    ecore.setFilename("family.ecore");
+    ecore.setSha256(currentEcoreSha);
+    FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
+    MetaModel metaModel = metaModel(101L, ecore, genModel);
+    metaModel.setGenModelEcoreSha256("old");
+    when(metaModelRepository.findAllByGenModelFile_Id(genModel.getId()))
+        .thenReturn(List.of(metaModel));
+    return metaModel;
+  }
+
+  @Test
+  void refreshOutdatedGenModel_generatesGenModel_whenEcoreChangedSinceLastGeneration() {
+    MetaModel metaModel = metaModelWithGenModel("new");
+    FileStorage genModel = metaModel.getGenModelFile();
+    byte[] regenerated = "new-gen".getBytes();
+    when(setupServiceApiHandler.generateGenModelOrThrow(metaModel.getEcoreFile()))
+        .thenReturn(regenerated);
+
+    FileStorage result = metaModelService.refreshOutdatedGenModel(genModel);
+
+    assertThat(result).isSameAs(genModel);
+    verify(fileStorageService).overwriteStoredContent(genModel, regenerated);
+    assertThat(genModel.getFilename()).isEqualTo("family.genmodel");
+    assertThat(metaModel.getGenModelEcoreSha256()).isEqualTo("new");
+    verify(metaModelRepository).saveAll(List.of(metaModel));
+  }
+
+  @Test
+  void refreshOutdatedGenModel_generatesOnlyOnce_whenDownloadedTwice() {
+    MetaModel metaModel = metaModelWithGenModel("new");
+    FileStorage genModel = metaModel.getGenModelFile();
+    when(setupServiceApiHandler.generateGenModelOrThrow(metaModel.getEcoreFile()))
+        .thenReturn("new-gen".getBytes());
+
+    metaModelService.refreshOutdatedGenModel(genModel);
+    metaModelService.refreshOutdatedGenModel(genModel);
+
+    verify(setupServiceApiHandler, times(1)).generateGenModelOrThrow(any());
+  }
+
+  @Test
+  void refreshOutdatedGenModel_returnsStoredGenModel_whenEcoreUnchanged() {
+    MetaModel metaModel = metaModelWithGenModel("old");
+    FileStorage genModel = metaModel.getGenModelFile();
+
+    FileStorage result = metaModelService.refreshOutdatedGenModel(genModel);
+
+    assertThat(result).isSameAs(genModel);
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
+    verify(fileStorageService, never()).overwriteStoredContent(any(), any());
+    verify(metaModelRepository, never()).saveAll(any());
+  }
+
+  @Test
+  void refreshOutdatedGenModel_returnsOtherFilesUnchanged() {
+    FileStorage ecore = fs(10L, FileEnumType.ECORE, "ecore".getBytes());
+
+    FileStorage result = metaModelService.refreshOutdatedGenModel(ecore);
+
+    assertThat(result).isSameAs(ecore);
+    verify(metaModelRepository, never()).findAllByGenModelFile_Id(any());
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
+  }
+
+  @Test
+  void refreshOutdatedGenModel_returnsGenModelUnchanged_whenNoMetaModelUsesIt() {
+    FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "gen".getBytes());
+    when(metaModelRepository.findAllByGenModelFile_Id(genModel.getId())).thenReturn(List.of());
+
+    FileStorage result = metaModelService.refreshOutdatedGenModel(genModel);
+
+    assertThat(result).isSameAs(genModel);
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
+  }
+
+  @Test
+  void refreshOutdatedGenModel_propagatesSetupServiceFailure_withoutMarkingGenModelCurrent() {
+    MetaModel metaModel = metaModelWithGenModel("new");
+    FileStorage genModel = metaModel.getGenModelFile();
+    when(setupServiceApiHandler.generateGenModelOrThrow(metaModel.getEcoreFile()))
+        .thenThrow(new SetupServiceException("invalid ecore"));
+
+    assertThatThrownBy(() -> metaModelService.refreshOutdatedGenModel(genModel))
         .isInstanceOf(SetupServiceException.class);
-    verify(metaModelRepository, never()).save(any());
+    assertThat(metaModel.getGenModelEcoreSha256()).isEqualTo("old");
+    verify(fileStorageService, never()).overwriteStoredContent(any(), any());
+    verify(metaModelRepository, never()).saveAll(any());
   }
 
   @Test

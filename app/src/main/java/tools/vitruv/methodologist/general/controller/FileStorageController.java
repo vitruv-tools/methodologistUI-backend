@@ -27,6 +27,7 @@ import tools.vitruv.methodologist.general.FileEnumType;
 import tools.vitruv.methodologist.general.controller.responsedto.FileStorageResponse;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.general.service.FileStorageService;
+import tools.vitruv.methodologist.vsum.service.MetaModelService;
 
 /**
  * REST controller for handling file storage operations. Provides endpoints for uploading,
@@ -37,14 +38,18 @@ import tools.vitruv.methodologist.general.service.FileStorageService;
 @Validated
 public class FileStorageController {
   private final FileStorageService fileStorageService;
+  private final MetaModelService metaModelService;
 
   /**
-   * Constructs a new FileStorageController with the specified service.
+   * Constructs a new FileStorageController with the specified services.
    *
    * @param fileStorageService the service for file storage operations
+   * @param metaModelService the service that generates out-of-date GenModels before a download
    */
-  public FileStorageController(FileStorageService fileStorageService) {
+  public FileStorageController(
+      FileStorageService fileStorageService, MetaModelService metaModelService) {
     this.fileStorageService = fileStorageService;
+    this.metaModelService = metaModelService;
   }
 
   /**
@@ -161,7 +166,9 @@ public class FileStorageController {
 
   /**
    * Downloads a file from the server. The caller must have uploaded the file or be a member of a
-   * VSUM that uses it; otherwise the file is reported as not found.
+   * VSUM that uses it; otherwise the file is reported as not found. A GenModel whose Ecore changed
+   * since it was generated is generated again first; if that fails, e.g. because the Ecore is
+   * invalid, the setup-service error is returned instead of an out-of-date GenModel.
    *
    * @param authentication the Keycloak authentication object for the current user
    * @param id the ID of the file to download
@@ -172,7 +179,8 @@ public class FileStorageController {
   public ResponseEntity<ByteArrayResource> download(
       KeycloakAuthentication authentication, @PathVariable Long id) {
     Long callerId = authentication.getUserId();
-    FileStorage f = fileStorageService.getReadableFile(callerId, id);
+    FileStorage f =
+        metaModelService.refreshOutdatedGenModel(fileStorageService.getReadableFile(callerId, id));
     byte[] bytes = f.getData();
     return ResponseEntity.ok()
         .contentType(

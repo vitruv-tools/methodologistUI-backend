@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
@@ -56,6 +57,16 @@ public interface MetaModelRepository extends CrudRepository<MetaModel, Long> {
    */
   @SuppressWarnings("checkstyle:MethodName")
   Optional<MetaModel> findByIdAndUser_Id(Long id, Long callerId);
+
+  /**
+   * Finds the metamodels that use the given file as their GenModel, with their Ecore files loaded.
+   *
+   * @param genModelFileId the ID of the GenModel file
+   * @return the metamodels using the file; empty if none does
+   */
+  @EntityGraph(attributePaths = "ecoreFile")
+  @SuppressWarnings("checkstyle:MethodName")
+  List<MetaModel> findAllByGenModelFile_Id(Long genModelFileId);
 
   /**
    * Returns whether the user already has an active library metamodel with this name and version.

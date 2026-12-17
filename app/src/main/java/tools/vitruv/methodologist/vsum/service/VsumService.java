@@ -247,9 +247,9 @@ public class VsumService {
   /**
    * Replaces the Ecore content of a meta model within a VSUM.
    *
-   * <p>Only the VSUM's own copy of the meta model is changed, and its GenModel is regenerated to
-   * match. The model-library entry it was cloned from is not affected. If the content changes, a
-   * {@link VsumChangedByUserEvent} is published.
+   * <p>Only the VSUM's own copy of the meta model is changed; its GenModel is generated when it is
+   * downloaded. The model-library entry it was cloned from is not affected. If the content changes,
+   * a {@link VsumChangedByUserEvent} is published.
    *
    * @param callerId the ID of the VSUM member requesting the change
    * @param vsumId the VSUM containing the meta model
@@ -257,8 +257,6 @@ public class VsumService {
    * @param ecore the complete new Ecore content
    * @throws NotFoundException if the VSUM membership or meta model link does not exist
    * @throws AccessDeniedException if the caller is a VSUM viewer
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the GenModel cannot be
-   *     generated
    */
   @Transactional
   public void updateMetaModelEcore(
