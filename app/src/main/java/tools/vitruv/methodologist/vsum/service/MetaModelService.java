@@ -155,6 +155,7 @@ public class MetaModelService {
     metaModel.setUser(createContext.user());
     metaModel.setEcoreFile(createContext.ecoreFile());
     metaModel.setGenModelFile(genModelFile);
+    metaModel.setGenModelEcoreSha256(createContext.ecoreFile().getSha256());
     return metaModelRepository.save(metaModel);
   }
 
@@ -178,7 +179,8 @@ public class MetaModelService {
 
   /**
    * Regenerates the GenModel from a changed Ecore file and writes it into the GenModel file of each
-   * given metamodel, so the GenModel always matches the Ecore it belongs to.
+   * given metamodel, so the GenModel always matches the Ecore it belongs to. Records the Ecore's
+   * sha256 as the one the GenModel was generated from.
    *
    * @param ecoreFile the new Ecore file
    * @param metaModels the metamodels that now use this Ecore file
@@ -192,7 +194,47 @@ public class MetaModelService {
       FileStorage genModelFile = metaModel.getGenModelFile();
       genModelFile.setFilename(filename);
       fileStorageService.overwriteStoredContent(genModelFile, genModel);
+      metaModel.setGenModelEcoreSha256(ecoreFile.getSha256());
     }
+  }
+
+  /**
+   * Returns the given file, and if it is a GenModel that is out of date, generates it again first.
+   * A GenModel is out of date if the Ecore of a metamodel using it changed since it was generated;
+   * saving a project's Ecore does not generate its GenModel, see {@link
+   * #updateProjectEcore(MetaModel, byte[])}. Other files are returned unchanged.
+   *
+   * @param file a stored file
+   * @return the file; a GenModel matches the current Ecore
+   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the GenModel cannot be
+   *     generated, e.g. because the Ecore is invalid
+   */
+  @Transactional
+  public FileStorage refreshOutdatedGenModel(FileStorage file) {
+    if (file.getType() != FileEnumType.GEN_MODEL) {
+      return file;
+    }
+    List<MetaModel> metaModels = metaModelRepository.findAllByGenModelFile_Id(file.getId());
+    return metaModels.stream()
+        .filter(MetaModelService::hasOutdatedGenModel)
+        .findFirst()
+        .map(
+            outdated -> {
+              FileStorage ecoreFile = outdated.getEcoreFile();
+              MetaModel[] sharingEcore =
+                  metaModels.stream()
+                      .filter(m -> Objects.equals(m.getEcoreFile().getId(), ecoreFile.getId()))
+                      .toArray(MetaModel[]::new);
+              regenerateGenModels(ecoreFile, sharingEcore);
+              metaModelRepository.saveAll(Arrays.asList(sharingEcore));
+              return outdated.getGenModelFile();
+            })
+        .orElse(file);
+  }
+
+  private static boolean hasOutdatedGenModel(MetaModel metaModel) {
+    return !Objects.equals(
+        metaModel.getGenModelEcoreSha256(), metaModel.getEcoreFile().getSha256());
   }
 
   /**
@@ -501,17 +543,17 @@ public class MetaModelService {
   }
 
   /**
-   * Replaces the Ecore content of a VSUM's own meta model copy and regenerates its GenModel, so
-   * both files stay in sync.
+   * Replaces the Ecore content of a VSUM's own meta model copy. The GenModel is not generated here,
+   * so saving never calls the setup-service and also stores an Ecore it would reject; the GenModel
+   * is generated when it is downloaded, see {@link #refreshOutdatedGenModel(FileStorage)}.
    *
    * <p>The model-library entry the copy was cloned from is never modified. If the copy still shares
-   * a file with the library entry, that file is cloned first.
+   * a file with the library entry, that file is cloned first, so the GenModel can later be written
+   * into the copy's own file.
    *
    * @param projectMetaModel the VSUM's meta model copy; must have a library source
    * @param ecore the complete new Ecore content
    * @return {@code true} if the content changed, {@code false} if it was already the same
-   * @throws tools.vitruv.methodologist.exception.SetupServiceException if the GenModel cannot be
-   *     generated
    */
   @Transactional
   public boolean updateProjectEcore(MetaModel projectMetaModel, byte[] ecore) {
@@ -526,7 +568,6 @@ public class MetaModelService {
         projectOwnedFile(projectMetaModel.getGenModelFile(), libraryMetaModel.getGenModelFile()));
 
     fileStorageService.overwriteStoredContent(projectMetaModel.getEcoreFile(), ecore);
-    regenerateGenModels(projectMetaModel.getEcoreFile(), projectMetaModel);
     metaModelRepository.save(projectMetaModel);
     return true;
   }

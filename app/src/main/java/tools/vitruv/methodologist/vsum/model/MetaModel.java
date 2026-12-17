@@ -62,6 +62,13 @@ public class MetaModel {
   @JoinColumn(name = "gen_model_file_id")
   private FileStorage genModelFile;
 
+  /**
+   * The sha256 of the Ecore {@link #genModelFile} was generated from. If it differs from the sha256
+   * of {@link #ecoreFile}, the GenModel is out of date and is generated again when it is
+   * downloaded.
+   */
+  private String genModelEcoreSha256;
+
   @ManyToOne(fetch = FetchType.LAZY)
   @JoinColumn(name = "source_id")
   private MetaModel source;
