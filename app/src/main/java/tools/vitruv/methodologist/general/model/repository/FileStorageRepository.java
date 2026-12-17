@@ -83,10 +83,15 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
   Optional<FileStorage> findByIdAndUser_IdAndUser_RemovedAtIsNull(Long id, Long callerId);
 
   /**
-   * Checks whether the active user with the given email may read a file: either they uploaded it,
-   * or they are a member of a non-removed VSUM that references it as a metamodel Ecore or GenModel
-   * file, a reaction file, an OCL file, a view file, a build artifact, or a copy that the content
-   * of one of its published versions refers to.
+   * Checks whether the active user with the given ID may read a file: either they uploaded it, it
+   * is the Ecore or GenModel file of a metamodel in the shared Model Library, or they are a member
+   * of a non-removed VSUM that references it as a metamodel Ecore or GenModel file, a reaction
+   * file, an OCL file, a view file, a build artifact, or a copy that the content of one of its
+   * published versions refers to.
+   *
+   * <p>A Model Library metamodel is one the metamodel list shows to every user: it is not removed,
+   * not a VSUM's clone ({@code source} is {@code null}), and its owner is not removed. See {@link
+   * tools.vitruv.methodologist.vsum.model.repository.MetaModelSpecifications}.
    *
    * @param fileId the identifier of the file storage entry
    * @param callerId the ID of the requesting user
@@ -98,6 +103,16 @@ public interface FileStorageRepository extends CrudRepository<FileStorage, Long>
       where f.id = :fileId
         and (
           (f.user.id = :callerId and f.user.removedAt is null)
+          or (
+            exists (
+              select 1 from User caller
+              where caller.id = :callerId and caller.removedAt is null)
+            and exists (
+              select 1 from MetaModel m
+              where (m.ecoreFile = f or m.genModelFile = f)
+                and m.source is null
+                and m.removedAt is null
+                and m.user.removedAt is null))
           or exists (
             select 1 from VsumUser vu
             where vu.user.id = :callerId

@@ -102,8 +102,9 @@ class FileStorageRepositoryAccessTest {
     vsum.setUser(member);
     persist(vsum);
 
+    // A VSUM holds a clone of a library metamodel, whose files are not shared with every user.
     FileStorage genModel = persist(file(uploader, FileEnumType.GEN_MODEL));
-    MetaModel metaModel =
+    MetaModel clone =
         MetaModel.builder()
             .name("mm")
             .description("d")
@@ -112,9 +113,10 @@ class FileStorageRepositoryAccessTest {
             .user(uploader)
             .ecoreFile(ecore)
             .genModelFile(genModel)
+            .source(persist(metaModel("library")))
             .build();
-    persist(metaModel);
-    persist(VsumMetaModel.builder().vsum(vsum).metaModel(metaModel).name("mm").build());
+    persist(clone);
+    persist(VsumMetaModel.builder().vsum(vsum).metaModel(clone).name("mm").build());
     persist(VsumUser.builder().vsum(vsum).user(member).role(VsumRole.MEMBER).build());
     em.flush();
   }
@@ -188,6 +190,49 @@ class FileStorageRepositoryAccessTest {
     em.flush();
 
     assertThat(isReadableBy(ecore, uploader)).isFalse();
+  }
+
+  @Test
+  void anyUserCanReadTheFilesOfALibraryMetamodel() {
+    MetaModel library = persistFlushed(metaModel("library"));
+
+    assertThat(isReadableBy(library.getEcoreFile(), stranger)).isTrue();
+    assertThat(isReadableBy(library.getGenModelFile(), stranger)).isTrue();
+  }
+
+  @Test
+  void removedLibraryMetamodelIsNotReadableByOthers() {
+    MetaModel library = metaModel("library");
+    library.setRemovedAt(Instant.now());
+    persistFlushed(library);
+
+    assertThat(isReadableBy(library.getEcoreFile(), stranger)).isFalse();
+  }
+
+  @Test
+  void libraryMetamodelOfARemovedOwnerIsNotReadableByOthers() {
+    MetaModel library = persistFlushed(metaModel("library"));
+    uploader.setRemovedAt(Instant.now());
+    em.flush();
+
+    assertThat(isReadableBy(library.getEcoreFile(), stranger)).isFalse();
+  }
+
+  @Test
+  void removedCallerCannotReadALibraryMetamodel() {
+    MetaModel library = persistFlushed(metaModel("library"));
+    stranger.setRemovedAt(Instant.now());
+    em.flush();
+
+    assertThat(isReadableBy(library.getEcoreFile(), stranger)).isFalse();
+  }
+
+  @Test
+  void libraryAccessDoesNotExtendToOtherFilesOfTheOwner() {
+    FileStorage reaction = persist(file(uploader, FileEnumType.REACTION));
+    persistFlushed(metaModel("library"));
+
+    assertThat(isReadableBy(reaction, stranger)).isFalse();
   }
 
   @Test
@@ -401,6 +446,12 @@ class FileStorageRepositoryAccessTest {
 
   private <T> T persist(T entity) {
     em.persist(entity);
+    return entity;
+  }
+
+  private <T> T persistFlushed(T entity) {
+    persist(entity);
+    em.flush();
     return entity;
   }
 
