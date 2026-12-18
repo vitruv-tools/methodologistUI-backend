@@ -36,8 +36,8 @@ import tools.vitruv.methodologist.user.service.UserService;
 public class SecurityConfiguration {
 
   /**
-   * Realm role of the collaboration server's service account (see {@code
-   * docker/keycloak/realm-template.json}). Only this role may call {@code /api/internal/**}.
+   * Realm role of the collaboration server's service account (see {@code realm/methodologist.json}
+   * in vitruv-tools/VitruvAuthService). Only this role may call {@code /api/internal/**}.
    */
   public static final String COLLABORATION_SERVICE_ROLE = "collaboration-service";
 
