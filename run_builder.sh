@@ -7,7 +7,7 @@ GENMODEL="${2:?genmodel missing}"
 OUTDIR="${3:-/tmp/mm-out}"
 
 JAR="/opt/methodologist/methodologist-build.jar"
-IMAGE="eclipse-temurin:21-jre"
+IMAGE="eclipse-temurin:25-jre"
 
 JOB="$(mktemp -d /tmp/mm-job-XXXXXX)"
 mkdir -p "$JOB/input" "$JOB/output"
