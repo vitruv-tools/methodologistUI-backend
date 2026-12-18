@@ -148,6 +148,7 @@ public class GlobalExceptionHandlerController {
    * <ul>
    *   <li>{@link HttpClientErrorException.BadRequest}
    *   <li>{@link BadRequestException}
+   *   <li>{@link InvalidEcoreException}
    * </ul>
    *
    * <p>Responds with HTTP 400 (Bad Request) and an {@link ErrorResponse} containing the {@code
@@ -158,7 +159,12 @@ public class GlobalExceptionHandlerController {
    * @param request the current web request
    * @return ErrorResponse with bad request details
    */
-  @ExceptionHandler(value = {HttpClientErrorException.BadRequest.class, BadRequestException.class})
+  @ExceptionHandler(
+      value = {
+        HttpClientErrorException.BadRequest.class,
+        BadRequestException.class,
+        InvalidEcoreException.class
+      })
   @ResponseStatus(HttpStatus.BAD_REQUEST)
   @ResponseBody
   public ErrorResponse badRequestException(
