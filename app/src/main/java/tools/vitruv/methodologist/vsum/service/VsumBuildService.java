@@ -18,6 +18,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.data.domain.Pageable;
@@ -33,6 +34,7 @@ import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.SetupServiceException;
 import tools.vitruv.methodologist.exception.VsumBuildingException;
 import tools.vitruv.methodologist.general.FileEnumType;
+import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.general.model.repository.FileStorageRepository;
 import tools.vitruv.methodologist.user.model.User;
@@ -59,6 +61,8 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
  * <p>A build may also belong to a {@link VsumVersion}. It then builds the version's copied input
  * files instead of the VSUM's current ones. If it succeeds, the version gets the VSUM's next number
  * and its artifact is never removed by retention; if it fails, the pending version is deleted.
+ * Either way the publish has ended, which is announced with a {@link
+ * VsumPublishStatusChangedEvent}.
  *
  * <p>All database work goes through a {@link TransactionTemplate} rather than
  * {@code @Transactional}: the worker runs on the executor thread where no request-scoped session
@@ -86,6 +90,7 @@ public class VsumBuildService {
   private final VsumBuildProperties properties;
   private final Executor executor;
   private final TransactionTemplate transactionTemplate;
+  private final ApplicationEventPublisher applicationEventPublisher;
 
   /** One lock per VSUM so that two builds of the same VSUM never run at the same time. */
   private final ConcurrentMap<Long, ReentrantLock> vsumLocks = new ConcurrentHashMap<>();
@@ -103,6 +108,7 @@ public class VsumBuildService {
    * @param properties pool, queue and retention settings
    * @param executor runs builds in the background
    * @param transactionManager used for the explicit transactions around each build step
+   * @param applicationEventPublisher announces the end of a publish
    */
   public VsumBuildService(
       VsumUserRepository vsumUserRepository,
@@ -114,7 +120,8 @@ public class VsumBuildService {
       VsumBuildMapper vsumBuildMapper,
       VsumBuildProperties properties,
       @Qualifier(VsumBuildConfig.VSUM_BUILD_EXECUTOR) Executor executor,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager,
+      ApplicationEventPublisher applicationEventPublisher) {
     this.vsumUserRepository = vsumUserRepository;
     this.vsumBuildRepository = vsumBuildRepository;
     this.vsumVersionRepository = vsumVersionRepository;
@@ -125,6 +132,7 @@ public class VsumBuildService {
     this.properties = properties;
     this.executor = executor;
     this.transactionTemplate = new TransactionTemplate(transactionManager);
+    this.applicationEventPublisher = applicationEventPublisher;
   }
 
   /**
@@ -139,7 +147,7 @@ public class VsumBuildService {
   /**
    * Requests a build of the VSUM's current inputs.
    *
-   * @param callerEmail the requesting user, who must be a member of the VSUM
+   * @param callerId the requesting user, who must be a member of the VSUM
    * @param vsumId the VSUM to build
    * @param force build even if an up-to-date artifact exists
    * @return the build to follow and whether it was newly started
@@ -147,11 +155,11 @@ public class VsumBuildService {
    * @throws NotFoundException if the VSUM lacks the files needed for a build
    * @throws VsumBuildingException if the build queue is full
    */
-  public BuildRequest requestBuild(String callerEmail, Long vsumId, boolean force) {
+  public BuildRequest requestBuild(Long callerId, Long vsumId, boolean force) {
     BuildRequest request =
         transactionTemplate.execute(
             status -> {
-              VsumUser member = findEditor(callerEmail, vsumId);
+              VsumUser member = findEditor(callerId, vsumId);
               Vsum vsum = member.getVsum();
               String fingerprint = inputCollector.collect(vsum).fingerprint();
 
@@ -198,19 +206,19 @@ public class VsumBuildService {
    * Generates the VSUM's project, laid out like the Methodologist Template, for the user to build
    * with Maven. Nothing is built, queued, or stored, so this returns within seconds.
    *
-   * @param callerEmail the requesting user, who must be a member of the VSUM
+   * @param callerId the requesting user, who must be a member of the VSUM
    * @param vsumId the VSUM
    * @return the project as a ZIP archive
    * @throws AccessDeniedException if the caller is not a member of the VSUM
    * @throws NotFoundException if the VSUM lacks the files needed for a project
    * @throws SetupServiceException if the setup-service rejects the inputs or fails
    */
-  public byte[] generateProject(String callerEmail, Long vsumId) {
+  public byte[] generateProject(Long callerId, Long vsumId) {
     VsumBuildInputs inputs =
         transactionTemplate.execute(
             status -> {
               VsumBuildInputs collected =
-                  inputCollector.collect(findMember(callerEmail, vsumId).getVsum());
+                  inputCollector.collect(findMember(callerId, vsumId).getVsum());
               loadData(collected);
               return collected;
             });
@@ -220,16 +228,16 @@ public class VsumBuildService {
   }
 
   /** Returns one build of the VSUM. */
-  public VsumBuildResponse findBuild(String callerEmail, Long vsumId, Long buildId) {
+  public VsumBuildResponse findBuild(Long callerId, Long vsumId, Long buildId) {
     return transactionTemplate.execute(
-        status -> vsumBuildMapper.toResponse(findBuildEntity(callerEmail, vsumId, buildId)));
+        status -> vsumBuildMapper.toResponse(findBuildEntity(callerId, vsumId, buildId)));
   }
 
   /** Returns the builds of the VSUM, newest first. */
-  public List<VsumBuildResponse> findAll(String callerEmail, Long vsumId, Pageable pageable) {
+  public List<VsumBuildResponse> findAll(Long callerId, Long vsumId, Pageable pageable) {
     return transactionTemplate.execute(
         status -> {
-          Vsum vsum = findMember(callerEmail, vsumId).getVsum();
+          Vsum vsum = findMember(callerId, vsumId).getVsum();
           return vsumBuildRepository.findAllByVsumOrderByCreatedAtDesc(vsum, pageable).stream()
               .map(vsumBuildMapper::toResponse)
               .toList();
@@ -241,10 +249,10 @@ public class VsumBuildService {
    *
    * @throws NotFoundException if the build does not exist for this VSUM or its artifact is gone
    */
-  public byte[] getArtifact(String callerEmail, Long vsumId, Long buildId) {
+  public byte[] getArtifact(Long callerId, Long vsumId, Long buildId) {
     return transactionTemplate.execute(
         status -> {
-          VsumBuild build = findBuildEntity(callerEmail, vsumId, buildId);
+          VsumBuild build = findBuildEntity(callerId, vsumId, buildId);
           if (build.getArtifact() == null) {
             throw new NotFoundException(VSUM_BUILD_ARTIFACT_NOT_FOUND_ERROR);
           }
@@ -291,7 +299,7 @@ public class VsumBuildService {
           if (!stale.isEmpty()) {
             vsumVersionRepository
                 .findAllByBuildInAndNumberIsNull(stale)
-                .forEach(this::deleteVersion);
+                .forEach(this::deletePendingVersion);
             log.warn(
                 "Marked {} VSUM build(s) interrupted by the last shutdown as failed", stale.size());
           }
@@ -504,11 +512,11 @@ public class VsumBuildService {
                       vsumVersionRepository
                           .findByBuildId(buildId)
                           .filter(version -> version.getNumber() == null)
-                          .ifPresent(this::deleteVersion);
+                          .ifPresent(this::deletePendingVersion);
                     }));
   }
 
-  /** Makes the version stable by giving it the next number of its VSUM. */
+  /** Makes the version stable by giving it the next number of its VSUM, which ends its publish. */
   private void assignNextNumber(VsumVersion version) {
     if (version.getNumber() != null) {
       return;
@@ -516,6 +524,19 @@ public class VsumBuildService {
     int latest = vsumVersionRepository.findMaxNumberByVsum(version.getVsum()).orElse(0);
     version.setNumber(latest + 1);
     vsumVersionRepository.save(version);
+    publishStatusChanged(version);
+  }
+
+  /** Deletes a pending version whose build failed or was abandoned, which ends its publish. */
+  private void deletePendingVersion(VsumVersion version) {
+    deleteVersion(version);
+    publishStatusChanged(version);
+  }
+
+  /** Announces that the publish of the version's VSUM ended, once the transaction commits. */
+  private void publishStatusChanged(VsumVersion version) {
+    applicationEventPublisher.publishEvent(
+        new VsumPublishStatusChangedEvent(version.getVsum().getId()));
   }
 
   /** Deletes a version and its file copies; the version's join rows go with it. */
@@ -572,25 +593,24 @@ public class VsumBuildService {
     }
   }
 
-  private VsumBuild findBuildEntity(String callerEmail, Long vsumId, Long buildId) {
-    Vsum vsum = findMember(callerEmail, vsumId).getVsum();
+  private VsumBuild findBuildEntity(Long callerId, Long vsumId, Long buildId) {
+    Vsum vsum = findMember(callerId, vsumId).getVsum();
     return vsumBuildRepository
         .findByIdAndVsum(buildId, vsum)
         .orElseThrow(() -> new NotFoundException(VSUM_BUILD_ID_NOT_FOUND_ERROR));
   }
 
-  private VsumUser findEditor(String callerEmail, Long vsumId) {
-    VsumUser member = findMember(callerEmail, vsumId);
+  private VsumUser findEditor(Long callerId, Long vsumId) {
+    VsumUser member = findMember(callerId, vsumId);
     if (!member.getRole().canWrite()) {
       throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);
     }
     return member;
   }
 
-  private VsumUser findMember(String callerEmail, Long vsumId) {
+  private VsumUser findMember(Long callerId, Long vsumId) {
     return vsumUserRepository
-        .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-            vsumId, callerEmail)
+        .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, callerId)
         .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
   }
 

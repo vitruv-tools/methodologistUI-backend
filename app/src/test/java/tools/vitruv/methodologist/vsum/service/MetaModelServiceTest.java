@@ -11,7 +11,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tools.vitruv.methodologist.messages.Error.ECORE_FILE_ID_NOT_FOUND_ERROR;
 import static tools.vitruv.methodologist.messages.Error.META_MODEL_ID_NOT_FOUND_ERROR;
@@ -115,28 +114,28 @@ class MetaModelServiceTest {
             vsumMetaModelRepository);
   }
 
-  private User stubUser(String email) {
+  private User stubUser(Long callerId) {
     final User user = new User();
-    user.setEmail(email);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     return user;
   }
 
-  private FileStorage stubEcore(String email) {
+  private FileStorage stubEcore(Long callerId) {
     final FileStorage ecore = fs(10L, FileEnumType.ECORE, "E".getBytes());
     ecore.setFilename("family.ecore");
-    when(fileStorageRepository.findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            10L, FileEnumType.ECORE, email))
+    when(fileStorageRepository.findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+            10L, FileEnumType.ECORE, callerId))
         .thenReturn(Optional.of(ecore));
     return ecore;
   }
 
-  private FileStorage stubGeneratedGenModel(String email, FileStorage ecore, byte[] genModelBytes) {
+  private FileStorage stubGeneratedGenModel(
+      Long callerId, FileStorage ecore, byte[] genModelBytes) {
     final FileStorage gen = fs(30L, FileEnumType.GEN_MODEL, genModelBytes);
     when(setupServiceApiHandler.generateGenModelOrThrow(ecore)).thenReturn(genModelBytes);
     when(fileStorageService.storeFile(
-            email, genModelBytes, "family.genmodel", null, FileEnumType.GEN_MODEL))
+            callerId, genModelBytes, "family.genmodel", null, FileEnumType.GEN_MODEL))
         .thenReturn(FileStorageResponse.builder().id(gen.getId()).build());
     when(fileStorageService.getFile(gen.getId())).thenReturn(gen);
     return gen;
@@ -156,45 +155,48 @@ class MetaModelServiceTest {
 
   @Test
   void create_generatesGenModelFromEcore_storesIt_andBuilds() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
-    stubUser(email);
-    final FileStorage ecore = stubEcore(email);
+    stubUser(callerId);
+    final FileStorage ecore = stubEcore(callerId);
+    ecore.setSha256("ecore-sha");
     final byte[] generated = "generated-gen".getBytes();
-    final FileStorage gen = stubGeneratedGenModel(email, ecore, generated);
+    final FileStorage gen = stubGeneratedGenModel(callerId, ecore, generated);
 
     final MetaModel mapped = metaModel(null, null, null);
     when(metaModelMapper.toMetaModel(request)).thenReturn(mapped);
     when(metaModelRepository.save(any(MetaModel.class))).thenReturn(metaModel(100L, ecore, gen));
     stubSuccessfulBuild();
 
-    final MetaModelService.MetaModelCreationResult result = metaModelService.create(email, request);
+    final MetaModelService.MetaModelCreationResult result =
+        metaModelService.create(callerId, request);
 
     assertThat(result.metaModel().getId()).isEqualTo(100L);
     assertThat(result.message()).isEqualTo(META_MODEL_CREATED_SUCCESSFULLY);
     assertThat(mapped.getEcoreFile()).isSameAs(ecore);
     assertThat(mapped.getGenModelFile()).isSameAs(gen);
+    assertThat(mapped.getGenModelEcoreSha256()).isEqualTo("ecore-sha");
     verify(setupServiceApiHandler).generateGenModelOrThrow(ecore);
     verify(fileStorageService)
-        .storeFile(email, generated, "family.genmodel", null, FileEnumType.GEN_MODEL);
+        .storeFile(callerId, generated, "family.genmodel", null, FileEnumType.GEN_MODEL);
     verify(setupServiceApiHandler, never()).processGenModelOrThrow(any());
     verify(setupServiceApiHandler, never()).inspectGenModelOrThrow(any());
   }
 
   @Test
   void create_buildsWithGeneratedGenModel() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
-    stubUser(email);
-    final FileStorage ecore = stubEcore(email);
+    stubUser(callerId);
+    final FileStorage ecore = stubEcore(callerId);
     final byte[] generated = "generated-gen".getBytes();
-    stubGeneratedGenModel(email, ecore, generated);
+    stubGeneratedGenModel(callerId, ecore, generated);
 
     when(metaModelMapper.toMetaModel(request)).thenReturn(metaModel(null, null, null));
     when(metaModelRepository.save(any(MetaModel.class))).thenAnswer(inv -> inv.getArgument(0));
     stubSuccessfulBuild();
 
-    metaModelService.create(email, request);
+    metaModelService.create(callerId, request);
 
     ArgumentCaptor<MetamodelBuildService.MetamodelBuildInput> captor =
         ArgumentCaptor.forClass(MetamodelBuildService.MetamodelBuildInput.class);
@@ -205,15 +207,15 @@ class MetaModelServiceTest {
 
   @Test
   void create_usesDefaultGenModelName_whenEcoreFilenameMissing() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
-    stubUser(email);
-    final FileStorage ecore = stubEcore(email);
+    stubUser(callerId);
+    final FileStorage ecore = stubEcore(callerId);
     ecore.setFilename(null);
     final byte[] generated = "generated-gen".getBytes();
     when(setupServiceApiHandler.generateGenModelOrThrow(ecore)).thenReturn(generated);
     when(fileStorageService.storeFile(
-            email, generated, "model.genmodel", null, FileEnumType.GEN_MODEL))
+            callerId, generated, "model.genmodel", null, FileEnumType.GEN_MODEL))
         .thenReturn(FileStorageResponse.builder().id(30L).build());
     final FileStorage gen = fs(30L, FileEnumType.GEN_MODEL, generated);
     when(fileStorageService.getFile(30L)).thenReturn(gen);
@@ -222,23 +224,23 @@ class MetaModelServiceTest {
     when(metaModelRepository.save(any(MetaModel.class))).thenReturn(metaModel(100L, ecore, gen));
     stubSuccessfulBuild();
 
-    metaModelService.create(email, request);
+    metaModelService.create(callerId, request);
 
     verify(fileStorageService)
-        .storeFile(email, generated, "model.genmodel", null, FileEnumType.GEN_MODEL);
+        .storeFile(callerId, generated, "model.genmodel", null, FileEnumType.GEN_MODEL);
   }
 
   @Test
   void create_doesNotSaveMetaModel_whenGenModelGenerationFails() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
-    stubUser(email);
-    final FileStorage ecore = stubEcore(email);
+    stubUser(callerId);
+    final FileStorage ecore = stubEcore(callerId);
     when(metaModelMapper.toMetaModel(request)).thenReturn(metaModel(null, null, null));
     when(setupServiceApiHandler.generateGenModelOrThrow(ecore))
         .thenThrow(new SetupServiceException("invalid ecore"));
 
-    assertThatThrownBy(() -> metaModelService.create(email, request))
+    assertThatThrownBy(() -> metaModelService.create(callerId, request))
         .isInstanceOf(SetupServiceException.class)
         .hasMessageContaining("invalid ecore");
 
@@ -249,18 +251,18 @@ class MetaModelServiceTest {
 
   @Test
   void create_rejectsSameNameAndVersion() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
     request.setVersion("1.0");
-    final User user = stubUser(email);
-    final FileStorage ecore = stubEcore(email);
+    final User user = stubUser(callerId);
+    final FileStorage ecore = stubEcore(callerId);
 
     final MetaModel mapped = metaModel(null, ecore, null);
     mapped.setVersion("1.0");
     when(metaModelMapper.toMetaModel(request)).thenReturn(mapped);
     when(metaModelRepository.existsLibraryMetamodel(user, "mm1", "1.0")).thenReturn(true);
 
-    assertThatThrownBy(() -> metaModelService.create(email, request))
+    assertThatThrownBy(() -> metaModelService.create(callerId, request))
         .isInstanceOf(MetaModelVersionAlreadyExistsException.class)
         .hasMessage("A metamodel with this name and version already exists.");
 
@@ -270,12 +272,12 @@ class MetaModelServiceTest {
 
   @Test
   void create_allowsSameNameWhenVersionDiffers() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
     request.setVersion("2.0");
-    final User user = stubUser(email);
-    final FileStorage ecore = stubEcore(email);
-    final FileStorage gen = stubGeneratedGenModel(email, ecore, "generated".getBytes());
+    final User user = stubUser(callerId);
+    final FileStorage ecore = stubEcore(callerId);
+    final FileStorage gen = stubGeneratedGenModel(callerId, ecore, "generated".getBytes());
 
     final MetaModel mapped = metaModel(null, ecore, null);
     mapped.setVersion("2.0");
@@ -284,7 +286,7 @@ class MetaModelServiceTest {
     when(metaModelRepository.save(any(MetaModel.class))).thenReturn(metaModel(100L, ecore, gen));
     stubSuccessfulBuild();
 
-    MetaModelService.MetaModelCreationResult result = metaModelService.create(email, request);
+    MetaModelService.MetaModelCreationResult result = metaModelService.create(callerId, request);
 
     assertThat(result.metaModel().getId()).isEqualTo(100L);
     verify(metaModelRepository).existsLibraryMetamodel(user, "mm1", "2.0");
@@ -293,11 +295,11 @@ class MetaModelServiceTest {
 
   @Test
   void create_throwsCreateMwe2FileException_whenBuildFails() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
-    stubUser(email);
-    final FileStorage ecore = stubEcore(email);
-    final FileStorage gen = stubGeneratedGenModel(email, ecore, "generated".getBytes());
+    stubUser(callerId);
+    final FileStorage ecore = stubEcore(callerId);
+    final FileStorage gen = stubGeneratedGenModel(callerId, ecore, "generated".getBytes());
 
     when(metaModelMapper.toMetaModel(request)).thenReturn(metaModel(null, ecore, null));
     when(metaModelRepository.save(any(MetaModel.class))).thenReturn(metaModel(100L, ecore, gen));
@@ -311,34 +313,33 @@ class MetaModelServiceTest {
                 .report("bad model")
                 .build());
 
-    assertThatThrownBy(() -> metaModelService.create(email, request))
+    assertThatThrownBy(() -> metaModelService.create(callerId, request))
         .isInstanceOf(CreateMwe2FileException.class)
         .hasMessageContaining("bad model");
   }
 
   @Test
   void create_throwsNotFound_whenUserMissing() {
-    final String email = "missing@ex.com";
+    final Long callerId = 99L;
     final MetaModelPostRequest request = req(10L);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.empty());
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> metaModelService.create(email, request))
+    assertThatThrownBy(() -> metaModelService.create(callerId, request))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(USER_EMAIL_NOT_FOUND_ERROR);
   }
 
   @Test
   void create_throwsNotFound_whenEcoreMissing() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
-    stubUser(email);
+    stubUser(callerId);
 
-    when(fileStorageRepository.findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            10L, FileEnumType.ECORE, email))
+    when(fileStorageRepository.findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+            10L, FileEnumType.ECORE, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> metaModelService.create(email, request))
+    assertThatThrownBy(() -> metaModelService.create(callerId, request))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(ECORE_FILE_ID_NOT_FOUND_ERROR);
     verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
@@ -346,15 +347,15 @@ class MetaModelServiceTest {
 
   @Test
   void create_throwsNotFound_whenEcoreBelongsToAnotherUser() {
-    final String email = "u@ex.com";
+    final Long callerId = 1L;
     final MetaModelPostRequest request = req(10L);
-    stubUser(email);
+    stubUser(callerId);
 
-    when(fileStorageRepository.findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            10L, FileEnumType.ECORE, email))
+    when(fileStorageRepository.findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+            10L, FileEnumType.ECORE, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> metaModelService.create(email, request))
+    assertThatThrownBy(() -> metaModelService.create(callerId, request))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(ECORE_FILE_ID_NOT_FOUND_ERROR);
 
@@ -428,7 +429,7 @@ class MetaModelServiceTest {
 
   @Test
   void delete_success_whenNotUsedInVsum() {
-    String email = "user@ex.com";
+    Long callerId = 1L;
     Long id = 1L;
     MetaModel metaModel = new MetaModel();
     FileStorage ecore = new FileStorage();
@@ -436,10 +437,10 @@ class MetaModelServiceTest {
     metaModel.setEcoreFile(ecore);
     metaModel.setGenModelFile(gen);
 
-    when(metaModelRepository.findByIdAndUser_Email(id, email)).thenReturn(Optional.of(metaModel));
+    when(metaModelRepository.findByIdAndUser_Id(id, callerId)).thenReturn(Optional.of(metaModel));
     when(vsumMetaModelRepository.findAllByMetaModel_Source(metaModel)).thenReturn(List.of());
 
-    metaModelService.delete(email, id);
+    metaModelService.delete(callerId, id);
 
     verify(fileStorageService, times(1)).deleteFiles(List.of(ecore, gen));
     verify(metaModelRepository).delete(metaModel);
@@ -447,7 +448,7 @@ class MetaModelServiceTest {
 
   @Test
   void delete_alsoDeletesCopiesThatVsumsRemoved() {
-    final String email = "user@ex.com";
+    final Long callerId = 1L;
     Long id = 1L;
     MetaModel metaModel = new MetaModel();
     metaModel.setId(id);
@@ -462,11 +463,11 @@ class MetaModelServiceTest {
     copy.setGenModelFile(copyGen);
     VsumMetaModel removed = VsumMetaModel.builder().metaModel(copy).build();
 
-    when(metaModelRepository.findByIdAndUser_Email(id, email)).thenReturn(Optional.of(metaModel));
+    when(metaModelRepository.findByIdAndUser_Id(id, callerId)).thenReturn(Optional.of(metaModel));
     when(vsumMetaModelRepository.findAllByMetaModel_Source(metaModel)).thenReturn(List.of());
     when(vsumMetaModelRepository.findRemovedBySourceId(id)).thenReturn(List.of(removed));
 
-    metaModelService.delete(email, id);
+    metaModelService.delete(callerId, id);
 
     InOrder inOrder = inOrder(vsumMetaModelRepository, metaModelRepository);
     inOrder.verify(vsumMetaModelRepository).deleteAll(List.of(removed));
@@ -478,18 +479,18 @@ class MetaModelServiceTest {
 
   @Test
   void delete_throwsNotFoundException_whenMetaModelMissing() {
-    String email = "user@ex.com";
+    Long callerId = 1L;
     Long id = 1L;
-    when(metaModelRepository.findByIdAndUser_Email(id, email)).thenReturn(Optional.empty());
+    when(metaModelRepository.findByIdAndUser_Id(id, callerId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> metaModelService.delete(email, id))
+    assertThatThrownBy(() -> metaModelService.delete(callerId, id))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(META_MODEL_ID_NOT_FOUND_ERROR);
   }
 
   @Test
   void delete_throwsMetaModelUsingInVsumException_whenUsedInVsum() {
-    String email = "user@ex.com";
+    Long callerId = 1L;
     Long id = 1L;
     MetaModel metaModel = new MetaModel();
     Vsum vsum = new Vsum();
@@ -497,18 +498,18 @@ class MetaModelServiceTest {
     VsumMetaModel vsumMetaModel = new VsumMetaModel();
     vsumMetaModel.setVsum(vsum);
 
-    when(metaModelRepository.findByIdAndUser_Email(id, email)).thenReturn(Optional.of(metaModel));
+    when(metaModelRepository.findByIdAndUser_Id(id, callerId)).thenReturn(Optional.of(metaModel));
     when(vsumMetaModelRepository.findAllByMetaModel_Source(metaModel))
         .thenReturn(List.of(vsumMetaModel));
 
-    assertThatThrownBy(() -> metaModelService.delete(email, id))
+    assertThatThrownBy(() -> metaModelService.delete(callerId, id))
         .isInstanceOf(MetaModelUsedInVsumException.class)
         .hasMessage("Meta model is used in: VSUM1");
   }
 
   @Test
   void delete_marksBlockingVsumsInTrash_inTheErrorMessage() {
-    String email = "user@ex.com";
+    final Long callerId = 1L;
     Long id = 1L;
     MetaModel metaModel = new MetaModel();
     Vsum active = new Vsum();
@@ -521,11 +522,11 @@ class MetaModelServiceTest {
     VsumMetaModel trashedLink = new VsumMetaModel();
     trashedLink.setVsum(trashed);
 
-    when(metaModelRepository.findByIdAndUser_Email(id, email)).thenReturn(Optional.of(metaModel));
+    when(metaModelRepository.findByIdAndUser_Id(id, callerId)).thenReturn(Optional.of(metaModel));
     when(vsumMetaModelRepository.findAllByMetaModel_Source(metaModel))
         .thenReturn(List.of(activeLink, trashedLink));
 
-    assertThatThrownBy(() -> metaModelService.delete(email, id))
+    assertThatThrownBy(() -> metaModelService.delete(callerId, id))
         .isInstanceOf(MetaModelUsedInVsumException.class)
         .hasMessage("Meta model is used in: A, B (in trash)");
 
@@ -534,7 +535,6 @@ class MetaModelServiceTest {
 
   @Test
   void findAll_returnsMappedResponses_whenRepositoryReturnsResults() {
-
     MetaModel mm1 = new MetaModel();
     mm1.setId(1L);
     MetaModel mm2 = new MetaModel();
@@ -547,10 +547,10 @@ class MetaModelServiceTest {
     when(metaModelMapper.toMetaModelResponse(mm1)).thenReturn(resp1);
     when(metaModelMapper.toMetaModelResponse(mm2)).thenReturn(resp2);
 
-    String email = "u@ex.com";
+    Long callerId = 1L;
     Pageable pageable = PageRequest.of(0, 10);
     MetaModelFilterRequest filter = new MetaModelFilterRequest();
-    List<MetaModelResponse> result = metaModelService.findAll(email, filter, pageable);
+    List<MetaModelResponse> result = metaModelService.findAll(callerId, filter, pageable);
 
     assertThat(result).containsExactly(resp1, resp2);
 
@@ -563,10 +563,10 @@ class MetaModelServiceTest {
   void findAll_returnsEmptyList_whenRepositoryReturnsNoResults() {
     when(metaModelRepository.findAll(any(), any(Pageable.class))).thenReturn(List.of());
 
-    String email = "u@ex.com";
+    Long callerId = 1L;
     MetaModelFilterRequest filter = new MetaModelFilterRequest();
     Pageable pageable = PageRequest.of(0, 10);
-    List<MetaModelResponse> result = metaModelService.findAll(email, filter, pageable);
+    List<MetaModelResponse> result = metaModelService.findAll(callerId, filter, pageable);
 
     assertThat(result).isNotNull().isEmpty();
     verify(metaModelRepository).findAll(any(), any(Pageable.class));
@@ -578,8 +578,8 @@ class MetaModelServiceTest {
   void findAll_includesVsumsUsingEachLibraryMetaModel() {
     MetaModel used = MetaModel.builder().id(1L).build();
     MetaModel unused = MetaModel.builder().id(2L).build();
-    Vsum beta = vsumWithMember(10L, "Beta", "U@EX.com");
-    Vsum alpha = vsumWithMember(11L, "Alpha", "u@ex.com");
+    final Vsum beta = vsumWithMember(10L, "Beta", 1L);
+    Vsum alpha = vsumWithMember(11L, "Alpha", 1L);
     alpha.setRemovedAt(Instant.EPOCH);
     when(metaModelRepository.findAll(any(), any(Pageable.class))).thenReturn(List.of(used, unused));
     when(metaModelMapper.toMetaModelResponse(used)).thenReturn(new MetaModelResponse());
@@ -589,7 +589,7 @@ class MetaModelServiceTest {
             List.of(cloneUsage(beta, used), cloneUsage(alpha, used), cloneUsage(beta, used)));
 
     List<MetaModelResponse> result =
-        metaModelService.findAll("u@ex.com", new MetaModelFilterRequest(), PageRequest.of(0, 10));
+        metaModelService.findAll(1L, new MetaModelFilterRequest(), PageRequest.of(0, 10));
 
     assertThat(result.get(0).getVsums())
         .extracting("id", "name", "removedAt")
@@ -600,24 +600,24 @@ class MetaModelServiceTest {
   @Test
   void findAll_hidesDetailsOfVsumsTheCallerIsNotMemberOf() {
     MetaModel used = MetaModel.builder().id(1L).build();
-    Vsum own = vsumWithMember(10L, "Own", "u@ex.com");
-    Vsum foreign = vsumWithMember(11L, "Foreign", "other@ex.com");
+    Vsum own = vsumWithMember(10L, "Own", 1L);
+    Vsum foreign = vsumWithMember(11L, "Foreign", 2L);
     when(metaModelRepository.findAll(any(), any(Pageable.class))).thenReturn(List.of(used));
     when(metaModelMapper.toMetaModelResponse(used)).thenReturn(new MetaModelResponse());
     when(vsumMetaModelRepository.findAllByMetaModel_Source_IdIn(List.of(1L)))
         .thenReturn(List.of(cloneUsage(foreign, used), cloneUsage(own, used)));
 
     List<MetaModelResponse> result =
-        metaModelService.findAll("u@ex.com", new MetaModelFilterRequest(), PageRequest.of(0, 10));
+        metaModelService.findAll(1L, new MetaModelFilterRequest(), PageRequest.of(0, 10));
 
     assertThat(result.get(0).getVsums())
         .extracting("id", "name", "removedAt")
         .containsExactly(tuple(10L, "Own", null), tuple(null, null, null));
   }
 
-  private static Vsum vsumWithMember(Long id, String name, String memberEmail) {
+  private static Vsum vsumWithMember(Long id, String name, Long memberId) {
     User member = new User();
-    member.setEmail(memberEmail);
+    member.setId(memberId);
     Vsum vsum = Vsum.builder().id(id).name(name).build();
     vsum.setVsumUsers(Set.of(VsumUser.builder().user(member).build()));
     return vsum;
@@ -630,12 +630,11 @@ class MetaModelServiceTest {
 
   @Test
   void update_throwsAccessDenied_whenUserMissing() {
-    String email = "missing@ex.com";
+    Long callerId = 99L;
     MetaModelPutRequest request = new MetaModelPutRequest();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.empty());
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> metaModelService.update(email, 1L, request))
+    assertThatThrownBy(() -> metaModelService.update(callerId, 1L, request))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -647,17 +646,15 @@ class MetaModelServiceTest {
 
   @Test
   void update_throwsNotFound_whenMetaModelMissing() {
-    String email = "u@ex.com";
+    Long callerId = 1L;
     User user = new User();
     user.setId(1L);
-    user.setEmail(email);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(metaModelRepository.findById(99L)).thenReturn(Optional.empty());
 
     MetaModelPutRequest request = new MetaModelPutRequest();
-    ThrowingCallable callable = () -> metaModelService.update(email, 99L, request);
+    ThrowingCallable callable = () -> metaModelService.update(callerId, 99L, request);
 
     assertThatThrownBy(callable)
         .isInstanceOf(NotFoundException.class)
@@ -670,10 +667,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_throwsAccessDenied_whenOriginalMetaModelNotOwned() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     User other = new User();
     other.setId(2L);
@@ -685,11 +680,11 @@ class MetaModelServiceTest {
 
     MetaModelPutRequest request = new MetaModelPutRequest();
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(10L)).thenReturn(Optional.of(metaModel));
 
-    assertThatThrownBy(() -> metaModelService.update(email, 10L, request))
+    assertThatThrownBy(() -> metaModelService.update(callerId, 10L, request))
         .isInstanceOf(org.springframework.security.access.AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -700,10 +695,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_updatesAndSaves_whenOriginalMetaModelOwned() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     MetaModel metaModel = new MetaModel();
     metaModel.setId(10L);
@@ -712,11 +705,11 @@ class MetaModelServiceTest {
 
     MetaModelPutRequest req = new MetaModelPutRequest();
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(10L)).thenReturn(Optional.of(metaModel));
 
-    metaModelService.update(email, 10L, req);
+    metaModelService.update(callerId, 10L, req);
 
     verify(metaModelMapper, times(1)).updateByMetaModelPutRequest(req, metaModel);
     verify(metaModelRepository, times(1)).save(metaModel);
@@ -726,10 +719,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_relinksOwnedEcoreRevision_whenOriginalMetaModelOwned() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     FileStorage originalEcore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     FileStorage newEcore = fs(11L, FileEnumType.ECORE, "new".getBytes());
@@ -740,14 +731,14 @@ class MetaModelServiceTest {
     MetaModelPutRequest request = new MetaModelPutRequest();
     request.setEcoreFileId(newEcore.getId());
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(metaModel.getId())).thenReturn(Optional.of(metaModel));
-    when(fileStorageRepository.findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            newEcore.getId(), FileEnumType.ECORE, email))
+    when(fileStorageRepository.findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+            newEcore.getId(), FileEnumType.ECORE, callerId))
         .thenReturn(Optional.of(newEcore));
 
-    metaModelService.update(email, metaModel.getId(), request);
+    metaModelService.update(callerId, metaModel.getId(), request);
 
     assertThat(metaModel.getEcoreFile()).isSameAs(newEcore);
     assertThat(metaModel.getGenModelFile()).isSameAs(genModel);
@@ -756,37 +747,38 @@ class MetaModelServiceTest {
 
   @Test
   void update_regeneratesGenModel_whenEcoreChanges() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     FileStorage originalEcore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     FileStorage newEcore = fs(11L, FileEnumType.ECORE, "new".getBytes());
     newEcore.setFilename("renamed.ecore");
+    newEcore.setSha256("new-sha");
     FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
     genModel.setFilename("family.genmodel");
     MetaModel metaModel = metaModel(1L, originalEcore, genModel);
     metaModel.setUser(caller);
+    metaModel.setGenModelEcoreSha256("old-sha");
 
     MetaModelPutRequest request = new MetaModelPutRequest();
     request.setEcoreFileId(newEcore.getId());
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(metaModel.getId())).thenReturn(Optional.of(metaModel));
-    when(fileStorageRepository.findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            newEcore.getId(), FileEnumType.ECORE, email))
+    when(fileStorageRepository.findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+            newEcore.getId(), FileEnumType.ECORE, callerId))
         .thenReturn(Optional.of(newEcore));
     byte[] regenerated = "new-gen".getBytes();
     when(setupServiceApiHandler.generateGenModelOrThrow(newEcore)).thenReturn(regenerated);
 
-    metaModelService.update(email, metaModel.getId(), request);
+    metaModelService.update(callerId, metaModel.getId(), request);
 
     verify(setupServiceApiHandler).generateGenModelOrThrow(newEcore);
     verify(fileStorageService).overwriteStoredContent(genModel, regenerated);
     assertThat(genModel.getFilename()).isEqualTo("renamed.genmodel");
     assertThat(metaModel.getGenModelFile()).isSameAs(genModel);
+    assertThat(metaModel.getGenModelEcoreSha256()).isEqualTo("new-sha");
   }
 
   private static MetaModel projectCopy(FileStorage ecoreFile, FileStorage genModelFile) {
@@ -801,22 +793,23 @@ class MetaModelServiceTest {
   }
 
   @Test
-  void updateProjectEcore_overwritesCopyAndRegeneratesGenModel() {
+  void updateProjectEcore_overwritesCopyWithoutGeneratingGenModel() {
     FileStorage ecore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     ecore.setFilename("family.ecore");
     FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
+    genModel.setFilename("family.genmodel");
     MetaModel projectMetaModel = projectCopy(ecore, genModel);
-    byte[] regenerated = "new-gen".getBytes();
-    when(setupServiceApiHandler.generateGenModelOrThrow(ecore)).thenReturn(regenerated);
+    projectMetaModel.setGenModelEcoreSha256("old-sha");
 
     boolean changed = metaModelService.updateProjectEcore(projectMetaModel, "new".getBytes());
 
     assertThat(changed).isTrue();
     verify(fileStorageService).overwriteStoredContent(ecore, "new".getBytes());
-    verify(fileStorageService).overwriteStoredContent(genModel, regenerated);
-    verify(fileStorageService, times(2)).overwriteStoredContent(any(), any());
+    verify(fileStorageService, times(1)).overwriteStoredContent(any(), any());
     verify(fileStorageService, never()).clone(any());
-    assertThat(genModel.getFilename()).isEqualTo("family.genmodel");
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
+    assertThat(projectMetaModel.getGenModelEcoreSha256()).isEqualTo("old-sha");
+    assertThat(genModel.getData()).isEqualTo("old-gen".getBytes());
     verify(metaModelRepository).save(projectMetaModel);
   }
 
@@ -829,14 +822,12 @@ class MetaModelServiceTest {
     when(fileStorageService.clone(library.getEcoreFile())).thenReturn(ecoreCopy);
     FileStorage genModelCopy = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
     when(fileStorageService.clone(library.getGenModelFile())).thenReturn(genModelCopy);
-    when(setupServiceApiHandler.generateGenModelOrThrow(ecoreCopy))
-        .thenReturn("new-gen".getBytes());
 
     metaModelService.updateProjectEcore(projectMetaModel, "new".getBytes());
 
     verify(fileStorageService).overwriteStoredContent(ecoreCopy, "new".getBytes());
-    verify(fileStorageService).overwriteStoredContent(genModelCopy, "new-gen".getBytes());
-    verify(fileStorageService, times(2)).overwriteStoredContent(any(), any());
+    verify(fileStorageService, times(1)).overwriteStoredContent(any(), any());
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
     assertThat(projectMetaModel.getEcoreFile()).isSameAs(ecoreCopy);
     assertThat(projectMetaModel.getGenModelFile()).isSameAs(genModelCopy);
   }
@@ -857,82 +848,118 @@ class MetaModelServiceTest {
   }
 
   @Test
-  void updateProjectEcore_propagatesSetupServiceFailure() {
+  void updateProjectEcore_savesEcoreTheSetupServiceWouldReject() {
     FileStorage ecore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     MetaModel projectMetaModel =
         projectCopy(ecore, fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes()));
-    when(setupServiceApiHandler.generateGenModelOrThrow(ecore))
+    when(setupServiceApiHandler.generateGenModelOrThrow(any()))
         .thenThrow(new SetupServiceException("invalid ecore"));
-    byte[] newEcore = "broken".getBytes();
 
-    assertThatThrownBy(() -> metaModelService.updateProjectEcore(projectMetaModel, newEcore))
-        .isInstanceOf(SetupServiceException.class);
-    verify(metaModelRepository, never()).save(any());
-  }
-
-  @Test
-  void updateProjectEcoreWithoutGenModel_overwritesTheProjectsFileInPlace() {
-    FileStorage ecore = fs(10L, FileEnumType.ECORE, "old".getBytes());
-    FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
-    MetaModel projectMetaModel = projectCopy(ecore, genModel);
-
-    boolean changed =
-        metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, "new".getBytes());
+    boolean changed = metaModelService.updateProjectEcore(projectMetaModel, "broken".getBytes());
 
     assertThat(changed).isTrue();
-    verify(fileStorageService).overwriteStoredContent(ecore, "new".getBytes());
-    verify(fileStorageService, times(1)).overwriteStoredContent(any(), any());
-    verify(fileStorageService, never()).clone(any());
-    assertThat(projectMetaModel.getEcoreFile()).isSameAs(ecore);
-    assertThat(projectMetaModel.getGenModelFile()).isSameAs(genModel);
-    verifyNoInteractions(setupServiceApiHandler);
+    verify(fileStorageService).overwriteStoredContent(ecore, "broken".getBytes());
     verify(metaModelRepository).save(projectMetaModel);
   }
 
-  @Test
-  void updateProjectEcoreWithoutGenModel_clonesTheEcoreFirst_whenSharedWithLibrary() {
-    MetaModel library = projectCopy(null, null).getSource();
-    FileStorage libraryEcore = library.getEcoreFile();
-    FileStorage libraryGenModel = library.getGenModelFile();
-    MetaModel projectMetaModel = metaModel(101L, libraryEcore, libraryGenModel);
-    projectMetaModel.setSource(library);
-    FileStorage ecoreCopy = fs(10L, FileEnumType.ECORE, "old".getBytes());
-    when(fileStorageService.clone(libraryEcore)).thenReturn(ecoreCopy);
-
-    metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, "new".getBytes());
-
-    verify(fileStorageService).overwriteStoredContent(ecoreCopy, "new".getBytes());
-    verify(fileStorageService, times(1)).overwriteStoredContent(any(), any());
-    verify(fileStorageService, times(1)).clone(any());
-    assertThat(projectMetaModel.getEcoreFile()).isSameAs(ecoreCopy);
-    assertThat(projectMetaModel.getGenModelFile()).isSameAs(libraryGenModel);
-    assertThat(library.getEcoreFile()).isSameAs(libraryEcore);
-    verifyNoInteractions(setupServiceApiHandler);
+  /**
+   * A GenModel file and the metamodel using it, generated from an Ecore with sha256 {@code old}.
+   */
+  private MetaModel metaModelWithGenModel(String currentEcoreSha) {
+    FileStorage ecore = fs(10L, FileEnumType.ECORE, "ecore".getBytes());
+    ecore.setFilename("family.ecore");
+    ecore.setSha256(currentEcoreSha);
+    FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "old-gen".getBytes());
+    MetaModel metaModel = metaModel(101L, ecore, genModel);
+    metaModel.setGenModelEcoreSha256("old");
+    when(metaModelRepository.findAllByGenModelFile_Id(genModel.getId()))
+        .thenReturn(List.of(metaModel));
+    return metaModel;
   }
 
   @Test
-  void updateProjectEcoreWithoutGenModel_doesNothing_whenContentUnchanged() {
-    MetaModel projectMetaModel =
-        projectCopy(
-            fs(10L, FileEnumType.ECORE, "same".getBytes()),
-            fs(20L, FileEnumType.GEN_MODEL, "gen".getBytes()));
+  void refreshOutdatedGenModel_generatesGenModel_whenEcoreChangedSinceLastGeneration() {
+    MetaModel metaModel = metaModelWithGenModel("new");
+    FileStorage genModel = metaModel.getGenModelFile();
+    byte[] regenerated = "new-gen".getBytes();
+    when(setupServiceApiHandler.generateGenModelOrThrow(metaModel.getEcoreFile()))
+        .thenReturn(regenerated);
 
-    boolean changed =
-        metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, "same".getBytes());
+    FileStorage result = metaModelService.refreshOutdatedGenModel(genModel);
 
-    assertThat(changed).isFalse();
+    assertThat(result).isSameAs(genModel);
+    verify(fileStorageService).overwriteStoredContent(genModel, regenerated);
+    assertThat(genModel.getFilename()).isEqualTo("family.genmodel");
+    assertThat(metaModel.getGenModelEcoreSha256()).isEqualTo("new");
+    verify(metaModelRepository).saveAll(List.of(metaModel));
+  }
+
+  @Test
+  void refreshOutdatedGenModel_generatesOnlyOnce_whenDownloadedTwice() {
+    MetaModel metaModel = metaModelWithGenModel("new");
+    FileStorage genModel = metaModel.getGenModelFile();
+    when(setupServiceApiHandler.generateGenModelOrThrow(metaModel.getEcoreFile()))
+        .thenReturn("new-gen".getBytes());
+
+    metaModelService.refreshOutdatedGenModel(genModel);
+    metaModelService.refreshOutdatedGenModel(genModel);
+
+    verify(setupServiceApiHandler, times(1)).generateGenModelOrThrow(any());
+  }
+
+  @Test
+  void refreshOutdatedGenModel_returnsStoredGenModel_whenEcoreUnchanged() {
+    MetaModel metaModel = metaModelWithGenModel("old");
+    FileStorage genModel = metaModel.getGenModelFile();
+
+    FileStorage result = metaModelService.refreshOutdatedGenModel(genModel);
+
+    assertThat(result).isSameAs(genModel);
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
     verify(fileStorageService, never()).overwriteStoredContent(any(), any());
-    verify(fileStorageService, never()).clone(any());
-    verifyNoInteractions(setupServiceApiHandler);
-    verify(metaModelRepository, never()).save(any());
+    verify(metaModelRepository, never()).saveAll(any());
+  }
+
+  @Test
+  void refreshOutdatedGenModel_returnsOtherFilesUnchanged() {
+    FileStorage ecore = fs(10L, FileEnumType.ECORE, "ecore".getBytes());
+
+    FileStorage result = metaModelService.refreshOutdatedGenModel(ecore);
+
+    assertThat(result).isSameAs(ecore);
+    verify(metaModelRepository, never()).findAllByGenModelFile_Id(any());
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
+  }
+
+  @Test
+  void refreshOutdatedGenModel_returnsGenModelUnchanged_whenNoMetaModelUsesIt() {
+    FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "gen".getBytes());
+    when(metaModelRepository.findAllByGenModelFile_Id(genModel.getId())).thenReturn(List.of());
+
+    FileStorage result = metaModelService.refreshOutdatedGenModel(genModel);
+
+    assertThat(result).isSameAs(genModel);
+    verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
+  }
+
+  @Test
+  void refreshOutdatedGenModel_propagatesSetupServiceFailure_withoutMarkingGenModelCurrent() {
+    MetaModel metaModel = metaModelWithGenModel("new");
+    FileStorage genModel = metaModel.getGenModelFile();
+    when(setupServiceApiHandler.generateGenModelOrThrow(metaModel.getEcoreFile()))
+        .thenThrow(new SetupServiceException("invalid ecore"));
+
+    assertThatThrownBy(() -> metaModelService.refreshOutdatedGenModel(genModel))
+        .isInstanceOf(SetupServiceException.class);
+    assertThat(metaModel.getGenModelEcoreSha256()).isEqualTo("old");
+    verify(fileStorageService, never()).overwriteStoredContent(any(), any());
+    verify(metaModelRepository, never()).saveAll(any());
   }
 
   @Test
   void update_doesNotRegenerateGenModel_whenEcoreUnchanged() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     FileStorage ecore = fs(10L, FileEnumType.ECORE, "ecore".getBytes());
     FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "gen".getBytes());
@@ -942,11 +969,11 @@ class MetaModelServiceTest {
     MetaModelPutRequest request = new MetaModelPutRequest();
     request.setEcoreFileId(ecore.getId());
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(metaModel.getId())).thenReturn(Optional.of(metaModel));
 
-    metaModelService.update(email, metaModel.getId(), request);
+    metaModelService.update(callerId, metaModel.getId(), request);
 
     verify(setupServiceApiHandler, never()).generateGenModelOrThrow(any());
     verify(fileStorageService, never()).overwriteStoredContent(any(), any());
@@ -955,10 +982,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_doesNotSave_whenGenModelRegenerationFails() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     FileStorage originalEcore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     FileStorage newEcore = fs(11L, FileEnumType.ECORE, "new".getBytes());
@@ -969,16 +994,17 @@ class MetaModelServiceTest {
     MetaModelPutRequest request = new MetaModelPutRequest();
     request.setEcoreFileId(newEcore.getId());
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(metaModel.getId())).thenReturn(Optional.of(metaModel));
-    when(fileStorageRepository.findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            newEcore.getId(), FileEnumType.ECORE, email))
+    when(fileStorageRepository.findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+            newEcore.getId(), FileEnumType.ECORE, callerId))
         .thenReturn(Optional.of(newEcore));
     when(setupServiceApiHandler.generateGenModelOrThrow(newEcore))
         .thenThrow(new SetupServiceException("invalid ecore"));
+    Long metaModelId = metaModel.getId();
 
-    assertThatThrownBy(() -> metaModelService.update(email, metaModel.getId(), request))
+    assertThatThrownBy(() -> metaModelService.update(callerId, metaModelId, request))
         .isInstanceOf(SetupServiceException.class)
         .hasMessageContaining("invalid ecore");
 
@@ -988,10 +1014,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_rejectsEcoreRevisionNotOwnedByCaller() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     FileStorage originalEcore = fs(10L, FileEnumType.ECORE, "old".getBytes());
     FileStorage genModel = fs(20L, FileEnumType.GEN_MODEL, "gen".getBytes());
@@ -1001,11 +1025,12 @@ class MetaModelServiceTest {
     MetaModelPutRequest request = new MetaModelPutRequest();
     request.setEcoreFileId(11L);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(metaModel.getId())).thenReturn(Optional.of(metaModel));
+    Long metaModelId = metaModel.getId();
 
-    assertThatThrownBy(() -> metaModelService.update(email, metaModel.getId(), request))
+    assertThatThrownBy(() -> metaModelService.update(callerId, metaModelId, request))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(ECORE_FILE_ID_NOT_FOUND_ERROR);
 
@@ -1016,10 +1041,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_rejectsNameThatCollidesWithSameVersion() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     MetaModel metaModel = new MetaModel();
     metaModel.setId(10L);
@@ -1029,13 +1052,13 @@ class MetaModelServiceTest {
     metaModel.setUser(caller);
 
     MetaModelPutRequest req = new MetaModelPutRequest();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(10L)).thenReturn(Optional.of(metaModel));
     when(metaModelRepository.existsOtherLibraryMetamodel(caller, "Model 3", "1.0", 10L))
         .thenReturn(true);
 
-    assertThatThrownBy(() -> metaModelService.update(email, 10L, req))
+    assertThatThrownBy(() -> metaModelService.update(callerId, 10L, req))
         .isInstanceOf(MetaModelVersionAlreadyExistsException.class);
 
     verify(metaModelRepository, never()).save(any());
@@ -1043,10 +1066,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_updatesBothAndSaveAll_whenDerivedAndSourceOwned() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     MetaModel source = new MetaModel();
     source.setId(1L);
@@ -1067,16 +1088,16 @@ class MetaModelServiceTest {
     FileStorage newEcore = fs(11L, FileEnumType.ECORE, "new".getBytes());
     req.setEcoreFileId(newEcore.getId());
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(2L)).thenReturn(Optional.of(derived));
-    when(fileStorageRepository.findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            newEcore.getId(), FileEnumType.ECORE, email))
+    when(fileStorageRepository.findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+            newEcore.getId(), FileEnumType.ECORE, callerId))
         .thenReturn(Optional.of(newEcore));
     byte[] regenerated = "new-gen".getBytes();
     when(setupServiceApiHandler.generateGenModelOrThrow(newEcore)).thenReturn(regenerated);
 
-    metaModelService.update(email, 2L, req);
+    metaModelService.update(callerId, 2L, req);
 
     verify(metaModelMapper).updateByMetaModelPutRequest(req, source);
     verify(metaModelMapper).updateByMetaModelPutRequest(req, derived);
@@ -1096,10 +1117,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_clonesSourceAndRewires_whenDerivedAndSourceNotOwned() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     User other = new User();
     other.setId(2L);
@@ -1112,8 +1131,8 @@ class MetaModelServiceTest {
     derived.setId(200L);
     derived.setSource(source);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(200L)).thenReturn(Optional.of(derived));
 
     MetaModelService spyService = org.mockito.Mockito.spy(metaModelService);
@@ -1123,7 +1142,7 @@ class MetaModelServiceTest {
     doReturn(clonedSource).when(spyService).clone(source);
     MetaModelPutRequest req = new MetaModelPutRequest();
 
-    spyService.update(email, 200L, req);
+    spyService.update(callerId, 200L, req);
 
     assertThat(clonedSource.getUser()).isSameAs(caller);
     assertThat(clonedSource.getSource()).isNull();
@@ -1140,10 +1159,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_regeneratesGenModelsOfClonedSourceAndDerived_whenEcoreChangesOnNotOwnedSource() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     User other = new User();
     other.setId(2L);
@@ -1161,11 +1178,11 @@ class MetaModelServiceTest {
     MetaModelPutRequest req = new MetaModelPutRequest();
     req.setEcoreFileId(newEcore.getId());
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(200L)).thenReturn(Optional.of(derived));
-    when(fileStorageRepository.findByIdAndTypeAndUser_EmailAndUser_RemovedAtIsNull(
-            newEcore.getId(), FileEnumType.ECORE, email))
+    when(fileStorageRepository.findByIdAndTypeAndUser_IdAndUser_RemovedAtIsNull(
+            newEcore.getId(), FileEnumType.ECORE, callerId))
         .thenReturn(Optional.of(newEcore));
     byte[] regenerated = "new-gen".getBytes();
     when(setupServiceApiHandler.generateGenModelOrThrow(newEcore)).thenReturn(regenerated);
@@ -1175,7 +1192,7 @@ class MetaModelServiceTest {
     MetaModel clonedSource = metaModel(999L, null, clonedGenModel);
     doReturn(clonedSource).when(spyService).clone(source);
 
-    spyService.update(email, 200L, req);
+    spyService.update(callerId, 200L, req);
 
     assertThat(clonedSource.getEcoreFile()).isSameAs(newEcore);
     assertThat(derived.getEcoreFile()).isSameAs(newEcore);
@@ -1186,10 +1203,8 @@ class MetaModelServiceTest {
 
   @Test
   void update_propagates_whenCloneFails_andDoesNotSaveAnything() {
-    String email = "u@ex.com";
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     User other = new User();
     other.setId(2L);
@@ -1202,15 +1217,15 @@ class MetaModelServiceTest {
     derived.setId(200L);
     derived.setSource(source);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(metaModelRepository.findById(200L)).thenReturn(Optional.of(derived));
 
     MetaModelService spyService = org.mockito.Mockito.spy(metaModelService);
     doThrow(new RuntimeException("clone failed")).when(spyService).clone(source);
 
     MetaModelPutRequest request = new MetaModelPutRequest();
-    ThrowingCallable callable = () -> spyService.update(email, 200L, request);
+    ThrowingCallable callable = () -> spyService.update(callerId, 200L, request);
 
     assertThatThrownBy(callable)
         .isInstanceOf(RuntimeException.class)

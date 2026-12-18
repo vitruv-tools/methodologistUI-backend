@@ -113,6 +113,14 @@ send no notification; they were closed when they were moved to the trash. The co
 document only after the backend's internal details endpoint answers `404` for it, so a close that arrives late, e.g.
 after the project was restored, does no harm.
 
+Before a publish takes its snapshot, the backend sends `POST {collaboration.url}/internal/projects/{id}/flush` the
+same way, after checking that the caller may publish, and waits for the answer. The collaboration server writes the
+project's latest changes back right away instead of seconds later, so the published version includes the last edits
+made on the canvas. If they cannot be written back, it answers `409` with the reason, and the publish is rejected
+with `422` and the message "The latest changes could not be saved: ‹reason›" (not `409`, which clients read as "a
+publish is already running"). Other failures are retried like the notifications. **Deploy the collaboration server
+first:** an older one answers `404`, and every publish fails until it is updated.
+
 After the owner removes a member or viewer from a project, the backend sends
 `POST {collaboration.url}/internal/projects/{id}/check-access` the same way. After a user removes their own account,
 it sends `POST {collaboration.url}/internal/users/{id}/check-access` with the backend's user ID, one notification
@@ -143,6 +151,24 @@ connection opened before the removal, because the collaboration server checks th
   publish a `VsumAccessChangedEvent`; one that removes users must publish a `UserRemovedEvent`. Granting access needs
   no notification.
 
+When a publish starts (its snapshot is taken) or ends (its build succeeded and the version got its number, or the
+build failed, was abandoned for a new publish or was interrupted by a restart), the backend sends
+`POST {collaboration.url}/internal/projects/{id}/publish-status` the same way, without a body. The collaboration server
+then reads the project's publish status and shares it with everyone who has the project open, so they see that a
+publish is running and get the new version without reloading.
+
+- **Publish status endpoint.** `GET /api/internal/v1/vsums/{id}/publish-status` may only be called by the
+  collaboration server's service account. It answers
+  `{"data":{"running":true,"startedBy":"Jane Doe","latestVersion":3},"message":null}`: whether a publish is running
+  (from its snapshot until its build has finished), the first and last name of the user who started it (`null` if
+  none runs), and the number of the newest version (`null` if nothing has been published yet). It answers `404` if
+  the project is missing or in the trash.
+- **Checked against the current state.** Like a check-access notification, a publish-status notification only means
+  "read the status again now", so late or repeated notifications do no harm. A publish that replaces an abandoned
+  one sends two.
+- **Older collaboration servers** answer the notification with `404`, which is logged and not retried; publishing
+  works as before.
+
 | Property                         | Meaning                                                                    |
 |----------------------------------|----------------------------------------------------------------------------|
 | `collaboration.url`              | Base URL of the collaboration server. Empty or unset disables the feature. |
@@ -156,8 +182,9 @@ connection opened before the removal, because the collaboration server checks th
 - **Retried.** A notification the collaboration server couldn't take (not reachable, no answer within 3 s, `5xx` or
   `429`) is sent again with a growing delay, so the collaboration server's next writeback doesn't undo the change and
   a removed project doesn't stay open. If the collaboration server rejects the token (`401`), a new token is fetched
-  and the notification is sent once more. Other answers (e.g. `400`) are not retried. Reload, close and check-access
-  notifications share one thread, its queue and the retry settings, so they are sent in the order of the commits;
+  and the notification is sent once more. Other answers (e.g. `400`) are not retried. Reload, close, check-access and
+  publish-status notifications share one thread, its queue and the retry settings, so they are sent in the order of
+  the commits;
   retries run on that thread, so later notifications wait for them.
 - **Best effort.** A notification that still fails, or a failing Keycloak, is only logged; the user's request still
   succeeds. If a check-access notification is lost this way, a removed user keeps an open connection until it

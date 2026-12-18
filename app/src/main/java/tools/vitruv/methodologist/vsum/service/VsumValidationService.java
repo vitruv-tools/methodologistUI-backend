@@ -106,16 +106,15 @@ public class VsumValidationService {
   /**
    * Returns the latest validation result of the VSUM, checking the caller's access first.
    *
-   * @param callerEmail the requesting user, who must be an owner or member of the VSUM
+   * @param callerId the requesting user, who must be an owner or member of the VSUM
    * @param vsumId the VSUM
    * @return the latest result, or empty if the VSUM has not been validated yet
    * @throws AccessDeniedException if the caller is not a member of the VSUM or only a viewer
    */
-  public Optional<VsumValidationResponse> findLatestResult(String callerEmail, Long vsumId) {
+  public Optional<VsumValidationResponse> findLatestResult(Long callerId, Long vsumId) {
     VsumUser vsumUser =
         vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsumId, callerEmail)
+            .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(vsumId, callerId)
             .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
     if (vsumUser.getRole() == VsumRole.VIEWER) {
       throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);

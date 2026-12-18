@@ -209,18 +209,18 @@ public class VsumHistoryService {
   }
 
   /**
-   * Retrieves VSUM history snapshots for the specified VSUM id and caller email, filters out
-   * records for removed users or removed VSUMs, orders results by {@code createdAt} ascending, and
-   * maps each entity to a {@link VsumHistoryResponse} DTO.
+   * Retrieves VSUM history snapshots for the specified VSUM id and caller ID, filters out records
+   * for removed users or removed VSUMs, orders results by {@code createdAt} ascending, and maps
+   * each entity to a {@link VsumHistoryResponse} DTO.
    *
-   * @param callerEmail the email address of the VSUM owner used to filter history records; must not
-   *     be {@code null}
+   * @param callerId the ID of the VSUM owner used to filter history records; must not be {@code
+   *     null}
    * @param vsumId the VSUM id to filter history records by; must not be {@code null}
    * @return a list of {@link VsumHistoryResponse} ordered by {@code createdAt} ascending; never
    *     {@code null} (may be empty)
    */
-  public List<VsumHistoryResponse> findAllByVsumId(String callerEmail, Long vsumId) {
-    List<VsumHistory> vsumHistories = vsumHistoryRepository.getVsumHistories(vsumId, callerEmail);
+  public List<VsumHistoryResponse> findAllByVsumId(Long callerId, Long vsumId) {
+    List<VsumHistory> vsumHistories = vsumHistoryRepository.getVsumHistories(vsumId, callerId);
     return vsumHistories.stream().map(vsumHistoryMapper::toVsumHistoryResponse).toList();
   }
 
@@ -242,17 +242,17 @@ public class VsumHistoryService {
    *       once the revert is committed.
    * </ol>
    *
-   * @param callerEmail email of the user requesting the revert; used to validate access
+   * @param callerId ID of the user requesting the revert; used to validate access
    * @param id identifier of the history entry to revert to
    * @throws AccessDeniedException if the caller is not found, is not a member of the VSUM, or is a
    *     viewer
    * @throws NotFoundException if the history entry with {@code id} does not exist
    */
   @Transactional
-  public void revert(String callerEmail, Long id) {
+  public void revert(Long callerId, Long id) {
     User user =
         userRepository
-            .findByEmailIgnoreCaseAndRemovedAtIsNull(callerEmail)
+            .findByIdAndRemovedAtIsNull(callerId)
             .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
 
     VsumHistory history =
@@ -264,8 +264,8 @@ public class VsumHistoryService {
 
     VsumUser membership =
         vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                vsum.getId(), callerEmail)
+            .findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+                vsum.getId(), callerId)
             .orElseThrow(() -> new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS));
     if (!membership.getRole().canWrite()) {
       throw new AccessDeniedException(USER_DOES_NOT_HAVE_ACCESS);

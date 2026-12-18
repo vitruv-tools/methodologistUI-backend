@@ -30,6 +30,13 @@ public class User {
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
 
+  /**
+   * Keycloak's ID of the user, the {@code sub} claim of their tokens. Users are matched by it, so a
+   * username or email changed in Keycloak keeps the same row. {@code null} until the user signs in
+   * for the first time after sign-up or after the column was added.
+   */
+  private String keycloakId;
+
   @NotNull @Email private String email;
 
   @NotNull

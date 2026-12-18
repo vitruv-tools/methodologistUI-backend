@@ -1,17 +1,22 @@
 package tools.vitruv.methodologist.user.controller;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +28,7 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.GrantedAuthority;
@@ -49,6 +55,8 @@ import tools.vitruv.methodologist.user.service.UserService;
 @SpringBootTest(classes = UserControllerSecurityTest.TestApplication.class)
 class UserControllerSecurityTest {
   private static final String CALLER_EMAIL = "alice@example.com";
+  private static final Long CALLER_ID = 3L;
+  private static final String CALLER_SUB = "4f2a0c1e-8b7d-4e3a-9c6f-1d2e3f4a5b6c";
   private static final String RENAME_BODY = "{\"firstName\":\"Changed\",\"lastName\":\"Name\"}";
 
   @Autowired WebApplicationContext context;
@@ -92,20 +100,82 @@ class UserControllerSecurityTest {
   }
 
   @Test
-  void update_passesTheCallersEmail_toTheService() throws Exception {
+  void update_passesTheCallersId_toTheService() throws Exception {
     mockMvc.perform(rename(8).with(user())).andExpect(status().isOk());
 
-    verify(userService).update(eq(CALLER_EMAIL), eq(8L), any());
+    verify(userService).update(eq(CALLER_ID), eq(8L), any());
   }
 
   @Test
   void remove_answersForbidden_whenTheServiceRejectsTheId() throws Exception {
-    when(userService.remove(CALLER_EMAIL, 8L)).thenThrow(new AccessDeniedException("denied"));
+    when(userService.remove(CALLER_ID, 8L)).thenThrow(new AccessDeniedException("denied"));
 
     mockMvc
         .perform(delete("/api/v1/users/8").with(user()))
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.message").value("denied"));
+  }
+
+  @Test
+  void bearerToken_syncsItsUser_byTheSubClaim() throws Exception {
+    when(jwtDecoder.decode("token")).thenReturn(userToken());
+    when(userService.syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell"))
+        .thenReturn(CALLER_ID);
+
+    mockMvc
+        .perform(get("/api/v1/users").header("Authorization", "Bearer token"))
+        .andExpect(status().isOk());
+
+    verify(userService).syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell");
+    verify(userService).findCaller(CALLER_ID);
+  }
+
+  @Test
+  void bearerToken_syncsItsUserAgain_whenAnotherRequestCreatedItAtTheSameTime() throws Exception {
+    when(jwtDecoder.decode("token")).thenReturn(userToken());
+    when(userService.syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell"))
+        .thenThrow(new DataIntegrityViolationException("duplicate Keycloak ID"))
+        .thenReturn(CALLER_ID);
+    when(userService.existsByKeycloakId(CALLER_SUB)).thenReturn(true);
+
+    mockMvc
+        .perform(get("/api/v1/users").header("Authorization", "Bearer token"))
+        .andExpect(status().isOk());
+
+    verify(userService, times(2))
+        .syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell");
+    verify(userService).findCaller(CALLER_ID);
+  }
+
+  @Test
+  void bearerToken_doesNotSyncAgain_whenTheViolationIsNotAnotherRequestsUser() {
+    when(jwtDecoder.decode("token")).thenReturn(userToken());
+    DataIntegrityViolationException violation =
+        new DataIntegrityViolationException("value too long for type character varying(255)");
+    doThrow(violation)
+        .when(userService)
+        .syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell");
+
+    assertThatThrownBy(
+            () -> mockMvc.perform(get("/api/v1/users").header("Authorization", "Bearer token")))
+        .isSameAs(violation);
+
+    verify(userService).syncWithKeycloak(CALLER_SUB, CALLER_EMAIL, "alice", "Alice", "Liddell");
+    verify(userService).existsByKeycloakId(CALLER_SUB);
+    verify(userService, never()).findCaller(any());
+  }
+
+  /** A decoded Keycloak access token of a user with the 'user' realm role. */
+  private static Jwt userToken() {
+    return Jwt.withTokenValue("token")
+        .header("alg", "none")
+        .subject(CALLER_SUB)
+        .claim("email", CALLER_EMAIL)
+        .claim("preferred_username", "alice")
+        .claim("given_name", "Alice")
+        .claim("family_name", "Liddell")
+        .claim("realm_access", Map.of("roles", List.of("user")))
+        .build();
   }
 
   private static MockHttpServletRequestBuilder rename(long id) {
@@ -118,9 +188,8 @@ class UserControllerSecurityTest {
 
   /** A caller as the security configuration would authenticate it from a Keycloak token. */
   private static RequestPostProcessor caller(List<GrantedAuthority> authorities) {
-    Jwt jwt =
-        Jwt.withTokenValue("token").header("alg", "none").claim("email", CALLER_EMAIL).build();
-    return authentication(new KeycloakAuthentication(jwt, authorities));
+    Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").subject(CALLER_SUB).build();
+    return authentication(new KeycloakAuthentication(jwt, authorities, CALLER_ID));
   }
 
   /** Security configuration, exception handling and the controller; persistence is left out. */

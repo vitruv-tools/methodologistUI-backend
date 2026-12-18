@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
@@ -47,15 +48,25 @@ public interface MetaModelRepository extends CrudRepository<MetaModel, Long> {
   List<MetaModel> findAllByIdInAndSourceIsNull(Set<Long> metaModelIds);
 
   /**
-   * Finds a metamodel by its ID and the associated user's email address.
+   * Finds a metamodel by its ID and the ID of the user who owns it.
    *
    * @param id the unique identifier of the metamodel to find
-   * @param callerEmail the email address of the user who owns the metamodel
+   * @param callerId the ID of the user who owns the metamodel
    * @return Optional containing the found MetaModel if it exists and belongs to the specified user,
    *     or empty if no match is found
    */
   @SuppressWarnings("checkstyle:MethodName")
-  Optional<MetaModel> findByIdAndUser_Email(Long id, String callerEmail);
+  Optional<MetaModel> findByIdAndUser_Id(Long id, Long callerId);
+
+  /**
+   * Finds the metamodels that use the given file as their GenModel, with their Ecore files loaded.
+   *
+   * @param genModelFileId the ID of the GenModel file
+   * @return the metamodels using the file; empty if none does
+   */
+  @EntityGraph(attributePaths = "ecoreFile")
+  @SuppressWarnings("checkstyle:MethodName")
+  List<MetaModel> findAllByGenModelFile_Id(Long genModelFileId);
 
   /**
    * Returns whether the user already has an active library metamodel with this name and version.

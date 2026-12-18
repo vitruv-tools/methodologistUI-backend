@@ -78,7 +78,7 @@ class ConstraintRuleSetServiceTest {
     stubAccess(10L);
     when(ruleSetRepository.findByVsumId(10L)).thenReturn(List.of(ruleSet));
 
-    List<RuleSetResponse> result = service.findAll("test@example.com", 10L);
+    List<RuleSetResponse> result = service.findAll(1L, 10L);
 
     assertThat(result).hasSize(1);
     assertThat(result.get(0).id()).isEqualTo(100L);
@@ -93,7 +93,7 @@ class ConstraintRuleSetServiceTest {
     stubAccess(99L);
     when(ruleSetRepository.findByVsumId(99L)).thenReturn(List.of());
 
-    List<RuleSetResponse> result = service.findAll("test@example.com", 99L);
+    List<RuleSetResponse> result = service.findAll(1L, 99L);
 
     assertThat(result).isEmpty();
   }
@@ -105,7 +105,7 @@ class ConstraintRuleSetServiceTest {
         ConstraintRuleSet.builder().id(200L).vsum(vsum).name("Empty").color("#fff").build();
     when(ruleSetRepository.findByVsumId(10L)).thenReturn(List.of(noFile));
 
-    List<RuleSetResponse> result = service.findAll("test@example.com", 10L);
+    List<RuleSetResponse> result = service.findAll(1L, 10L);
 
     assertThat(result.get(0).oclContent()).isEmpty();
   }
@@ -124,7 +124,7 @@ class ConstraintRuleSetServiceTest {
             .build();
     when(ruleSetRepository.findByVsumId(10L)).thenReturn(List.of(rs));
 
-    List<RuleSetResponse> result = service.findAll("test@example.com", 10L);
+    List<RuleSetResponse> result = service.findAll(1L, 10L);
 
     assertThat(result.get(0).oclContent()).isEmpty();
   }
@@ -134,7 +134,7 @@ class ConstraintRuleSetServiceTest {
     makeCallerViewer();
     when(ruleSetRepository.findByVsumId(10L)).thenReturn(List.of(ruleSet));
 
-    assertThat(service.findAll("test@example.com", 10L)).hasSize(1);
+    assertThat(service.findAll(1L, 10L)).hasSize(1);
   }
 
   @Test
@@ -143,11 +143,11 @@ class ConstraintRuleSetServiceTest {
     var createRequest = new RuleSetPostRequest("X", null, null, null);
     var updateRequest = new RuleSetPutRequest("X", null, null, null);
 
-    assertThatThrownBy(() -> service.create("test@example.com", 10L, createRequest))
+    assertThatThrownBy(() -> service.create(1L, 10L, createRequest))
         .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(() -> service.update("test@example.com", 10L, 100L, updateRequest))
+    assertThatThrownBy(() -> service.update(1L, 10L, 100L, updateRequest))
         .isInstanceOf(AccessDeniedException.class);
-    assertThatThrownBy(() -> service.delete("test@example.com", 10L, 100L))
+    assertThatThrownBy(() -> service.delete(1L, 10L, 100L))
         .isInstanceOf(AccessDeniedException.class);
 
     verify(ruleSetRepository, never()).save(any());
@@ -157,19 +157,17 @@ class ConstraintRuleSetServiceTest {
   private void makeCallerViewer() {
     vsum.setVsumUsers(
         Set.of(VsumUser.builder().vsum(vsum).user(user).role(VsumRole.VIEWER).build()));
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(10L)).thenReturn(Optional.of(vsum));
   }
 
   @Test
   void findAll_throwsAccessDenied_whenCallerHasNoVsumAccess() {
     Vsum inaccessible = Vsum.builder().id(10L).name("TestVsum").vsumUsers(Set.of()).build();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(10L)).thenReturn(Optional.of(inaccessible));
 
-    assertThatThrownBy(() -> service.findAll("test@example.com", 10L))
+    assertThatThrownBy(() -> service.findAll(1L, 10L))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -200,7 +198,7 @@ class ConstraintRuleSetServiceTest {
     RuleSetPostRequest request =
         new RuleSetPostRequest("New Set", "#ff0000", "my desc", "context X inv: 1=1");
 
-    RuleSetResponse response = service.create("test@example.com", 10L, request);
+    RuleSetResponse response = service.create(1L, 10L, request);
 
     assertThat(response.id()).isEqualTo(200L);
     assertThat(response.vsumId()).isEqualTo(10L);
@@ -229,7 +227,7 @@ class ConstraintRuleSetServiceTest {
             });
 
     RuleSetPostRequest request = new RuleSetPostRequest("Set", null, null, null);
-    service.create("test@example.com", 10L, request);
+    service.create(1L, 10L, request);
 
     assertThat(captor.getValue().getColor()).isEqualTo("#3b82f6");
   }
@@ -252,7 +250,7 @@ class ConstraintRuleSetServiceTest {
                   .build();
             });
 
-    service.create("test@example.com", 10L, new RuleSetPostRequest("Set", null, null, null));
+    service.create(1L, 10L, new RuleSetPostRequest("Set", null, null, null));
 
     assertThat(new String(captor.getValue().getOclFile().getData(), StandardCharsets.UTF_8))
         .isEmpty();
@@ -260,22 +258,20 @@ class ConstraintRuleSetServiceTest {
 
   @Test
   void create_throwsUnauthorized_whenUserNotFound() {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("unknown@example.com"))
-        .thenReturn(Optional.empty());
+    when(userRepository.findByIdAndRemovedAtIsNull(99L)).thenReturn(Optional.empty());
 
     var req = new RuleSetPostRequest("X", null, null, null);
-    assertThatThrownBy(() -> service.create("unknown@example.com", 10L, req))
+    assertThatThrownBy(() -> service.create(99L, 10L, req))
         .isInstanceOf(UnauthorizedException.class);
   }
 
   @Test
   void create_throwsNotFound_whenVsumNotFound() {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(99L)).thenReturn(Optional.empty());
 
     var req = new RuleSetPostRequest("X", null, null, null);
-    assertThatThrownBy(() -> service.create("test@example.com", 99L, req))
+    assertThatThrownBy(() -> service.create(1L, 99L, req))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("VSUM not found");
   }
@@ -283,12 +279,11 @@ class ConstraintRuleSetServiceTest {
   @Test
   void create_throwsAccessDenied_whenCallerHasNoVsumAccess() {
     Vsum inaccessible = Vsum.builder().id(10L).name("TestVsum").vsumUsers(Set.of()).build();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(10L)).thenReturn(Optional.of(inaccessible));
 
     var req = new RuleSetPostRequest("X", null, null, null);
-    assertThatThrownBy(() -> service.create("test@example.com", 10L, req))
+    assertThatThrownBy(() -> service.create(1L, 10L, req))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -313,8 +308,7 @@ class ConstraintRuleSetServiceTest {
                   .build();
             });
 
-    service.create(
-        "test@example.com", 10L, new RuleSetPostRequest("My Special Rules!", null, null, ""));
+    service.create(1L, 10L, new RuleSetPostRequest("My Special Rules!", null, null, ""));
 
     assertThat(captor.getValue().getOclFile().getFilename()).isEqualTo("My_Special_Rules_.ocl");
   }
@@ -337,7 +331,7 @@ class ConstraintRuleSetServiceTest {
                   .build();
             });
 
-    service.create("test@example.com", 10L, new RuleSetPostRequest("X", null, null, "content"));
+    service.create(1L, 10L, new RuleSetPostRequest("X", null, null, "content"));
 
     assertThat(captor.getValue().getOclFile().getSha256()).isNotBlank().hasSize(64);
   }
@@ -353,7 +347,7 @@ class ConstraintRuleSetServiceTest {
     RuleSetPutRequest request =
         new RuleSetPutRequest("Updated Name", "#00ff00", "new desc", "context Y inv: 2=2");
 
-    RuleSetResponse response = service.update("test@example.com", 10L, 100L, request);
+    RuleSetResponse response = service.update(1L, 10L, 100L, request);
 
     assertThat(response.name()).isEqualTo("Updated Name");
     assertThat(response.color()).isEqualTo("#00ff00");
@@ -369,10 +363,7 @@ class ConstraintRuleSetServiceTest {
     when(ruleSetRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
     service.update(
-        "test@example.com",
-        10L,
-        100L,
-        new RuleSetPutRequest("Renamed", null, null, "context Y inv: 2=2"));
+        1L, 10L, 100L, new RuleSetPutRequest("Renamed", null, null, "context Y inv: 2=2"));
 
     // replacing the file would delete the old one, which fails for concurrent updates
     assertThat(ruleSet.getOclFile()).isSameAs(oclFile);
@@ -390,7 +381,7 @@ class ConstraintRuleSetServiceTest {
 
     RuleSetPutRequest request = new RuleSetPutRequest("Name", null, null, "");
 
-    RuleSetResponse response = service.update("test@example.com", 10L, 100L, request);
+    RuleSetResponse response = service.update(1L, 10L, 100L, request);
 
     assertThat(response.color()).isEqualTo("#3b82f6");
   }
@@ -401,30 +392,28 @@ class ConstraintRuleSetServiceTest {
     when(ruleSetRepository.findByIdAndVsumId(999L, 10L)).thenReturn(Optional.empty());
 
     var req = new RuleSetPutRequest("X", null, null, null);
-    assertThatThrownBy(() -> service.update("test@example.com", 10L, 999L, req))
+    assertThatThrownBy(() -> service.update(1L, 10L, 999L, req))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("RuleSet not found");
   }
 
   @Test
   void update_throwsUnauthorized_whenUserNotFound() {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("unknown@example.com"))
-        .thenReturn(Optional.empty());
+    when(userRepository.findByIdAndRemovedAtIsNull(99L)).thenReturn(Optional.empty());
 
     var req = new RuleSetPutRequest("X", null, null, null);
-    assertThatThrownBy(() -> service.update("unknown@example.com", 10L, 100L, req))
+    assertThatThrownBy(() -> service.update(99L, 10L, 100L, req))
         .isInstanceOf(UnauthorizedException.class);
   }
 
   @Test
   void update_throwsAccessDenied_whenCallerHasNoVsumAccess() {
     Vsum inaccessible = Vsum.builder().id(10L).name("TestVsum").vsumUsers(Set.of()).build();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(10L)).thenReturn(Optional.of(inaccessible));
 
     var req = new RuleSetPutRequest("X", null, null, null);
-    assertThatThrownBy(() -> service.update("test@example.com", 10L, 100L, req))
+    assertThatThrownBy(() -> service.update(1L, 10L, 100L, req))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -440,7 +429,7 @@ class ConstraintRuleSetServiceTest {
     ArgumentCaptor<ConstraintRuleSet> captor = ArgumentCaptor.forClass(ConstraintRuleSet.class);
     when(ruleSetRepository.save(captor.capture())).thenAnswer(inv -> inv.getArgument(0));
 
-    service.update("test@example.com", 10L, 100L, new RuleSetPutRequest("X", null, null, null));
+    service.update(1L, 10L, 100L, new RuleSetPutRequest("X", null, null, null));
 
     assertThat(new String(captor.getValue().getOclFile().getData(), StandardCharsets.UTF_8))
         .isEmpty();
@@ -453,7 +442,7 @@ class ConstraintRuleSetServiceTest {
     stubAccess(10L);
     when(ruleSetRepository.findByIdAndVsumId(100L, 10L)).thenReturn(Optional.of(ruleSet));
 
-    service.delete("test@example.com", 10L, 100L);
+    service.delete(1L, 10L, 100L);
 
     verify(ruleSetRepository).delete(ruleSet);
   }
@@ -463,7 +452,7 @@ class ConstraintRuleSetServiceTest {
     stubAccess(10L);
     when(ruleSetRepository.findByIdAndVsumId(999L, 10L)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.delete("test@example.com", 10L, 999L))
+    assertThatThrownBy(() -> service.delete(1L, 10L, 999L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("RuleSet not found");
   }
@@ -471,11 +460,10 @@ class ConstraintRuleSetServiceTest {
   @Test
   void delete_throwsAccessDenied_whenCallerHasNoVsumAccess() {
     Vsum inaccessible = Vsum.builder().id(10L).name("TestVsum").vsumUsers(Set.of()).build();
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(10L)).thenReturn(Optional.of(inaccessible));
 
-    assertThatThrownBy(() -> service.delete("test@example.com", 10L, 100L))
+    assertThatThrownBy(() -> service.delete(1L, 10L, 100L))
         .isInstanceOf(AccessDeniedException.class)
         .hasMessageContaining(USER_DOES_NOT_HAVE_ACCESS);
 
@@ -489,14 +477,13 @@ class ConstraintRuleSetServiceTest {
     stubAccess(10L);
     when(ruleSetRepository.findByIdAndVsumId(100L, 10L)).thenReturn(Optional.of(ruleSet));
 
-    service.delete("test@example.com", 10L, 100L);
+    service.delete(1L, 10L, 100L);
 
     verify(ruleSetRepository, never()).delete(otherRuleSet);
   }
 
   private void stubAccess(Long vsumId) {
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("test@example.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(vsumId)).thenReturn(Optional.of(vsum));
   }
 }

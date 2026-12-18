@@ -77,7 +77,7 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumViewRepository;
 @ExtendWith(MockitoExtension.class)
 class VsumServiceTest {
 
-  private static final String EDITOR_EMAIL = "editor@example.com";
+  private static final Long EDITOR_ID = 5L;
   private static final Long CALLER_ID = 42L;
 
   @Mock private VsumMapper vsumMapper;
@@ -190,11 +190,10 @@ class VsumServiceTest {
 
   @Test
   void create_savesWithOwner_whenUserExists() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     User user = new User();
-    user.setEmail(email);
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    user.setId(callerId);
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
 
     VsumPostRequest req = new VsumPostRequest();
     Vsum mapped = new Vsum();
@@ -204,7 +203,7 @@ class VsumServiceTest {
     saved.setId(10L);
     when(vsumRepository.save(mapped)).thenReturn(saved);
 
-    Vsum result = service.create(email, req);
+    Vsum result = service.create(callerId, req);
 
     assertThat(result.getId()).isEqualTo(10L);
     assertThat(mapped.getUser()).isSameAs(user);
@@ -214,13 +213,12 @@ class VsumServiceTest {
 
   @Test
   void create_throwsUnauthorized_whenUserMissing() {
-    String email = "none@ex.com";
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.empty());
+    Long callerId = 99L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.empty());
 
     VsumPostRequest request = new VsumPostRequest();
 
-    assertThatThrownBy(() -> service.create(email, request))
+    assertThatThrownBy(() -> service.create(callerId, request))
         .isInstanceOf(UnauthorizedException.class);
 
     verify(vsumRepository, never()).save(any(Vsum.class));
@@ -228,9 +226,9 @@ class VsumServiceTest {
 
   @Test
   void updateMetaModelName_updatesOnlyTheProjectSpecificName() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     User user = new User();
-    user.setEmail(email);
+    user.setId(callerId);
     Vsum vsum = new Vsum();
     VsumUser vsumUser = vsumUser(vsum, user);
     vsumUser.setRole(VsumRole.MEMBER);
@@ -242,13 +240,13 @@ class VsumServiceTest {
     VsumMetaModel vsumMetaModel = vsumMetaModel(vsum, projectMetaModel);
     vsumMetaModel.setName("Original project name");
 
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(1L, email))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, callerId))
         .thenReturn(Optional.of(vsumUser));
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
         .thenReturn(Optional.of(vsumMetaModel));
 
-    service.updateMetaModelName(email, 1L, 10L, "Renamed in project");
+    service.updateMetaModelName(callerId, 1L, 10L, "Renamed in project");
 
     assertThat(vsumMetaModel.getName()).isEqualTo("Renamed in project");
     assertThat(libraryMetaModel.getName()).isEqualTo("Library name");
@@ -258,19 +256,19 @@ class VsumServiceTest {
     verifyNoMoreInteractions(applicationEventPublisher);
   }
 
-  private void givenVsumMember(String email, Vsum vsum, VsumRole role) {
+  private void givenVsumMember(Long callerId, Vsum vsum, VsumRole role) {
     VsumUser vsumUser = vsumUser(vsum, new User());
     vsumUser.setRole(role);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(1L, email))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, callerId))
         .thenReturn(Optional.of(vsumUser));
   }
 
   @Test
   void updateMetaModelEcore_delegatesProjectCopyToMetaModelService() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum vsum = new Vsum();
-    givenVsumMember(email, vsum, VsumRole.MEMBER);
+    givenVsumMember(callerId, vsum, VsumRole.MEMBER);
     MetaModel projectMetaModel = clonedMetaModel(101L, 10L);
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
         .thenReturn(Optional.of(vsumMetaModel(vsum, projectMetaModel)));
@@ -278,7 +276,7 @@ class VsumServiceTest {
             projectMetaModel, "<edited/>".getBytes(StandardCharsets.UTF_8)))
         .thenReturn(true);
 
-    service.updateMetaModelEcore(email, 1L, 10L, "<edited/>");
+    service.updateMetaModelEcore(callerId, 1L, 10L, "<edited/>");
 
     verify(metaModelService)
         .updateProjectEcore(projectMetaModel, "<edited/>".getBytes(StandardCharsets.UTF_8));
@@ -288,9 +286,9 @@ class VsumServiceTest {
 
   @Test
   void updateMetaModelEcore_publishesNoChangeEvent_whenTheContentIsUnchanged() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum vsum = new Vsum();
-    givenVsumMember(email, vsum, VsumRole.MEMBER);
+    givenVsumMember(callerId, vsum, VsumRole.MEMBER);
     MetaModel projectMetaModel = clonedMetaModel(101L, 10L);
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
         .thenReturn(Optional.of(vsumMetaModel(vsum, projectMetaModel)));
@@ -298,17 +296,17 @@ class VsumServiceTest {
             projectMetaModel, "<same/>".getBytes(StandardCharsets.UTF_8)))
         .thenReturn(false);
 
-    service.updateMetaModelEcore(email, 1L, 10L, "<same/>");
+    service.updateMetaModelEcore(callerId, 1L, 10L, "<same/>");
 
     verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
   void updateMetaModelEcore_throwsAccessDenied_whenViewer() {
-    String email = "u@ex.com";
-    givenVsumMember(email, new Vsum(), VsumRole.VIEWER);
+    Long callerId = CALLER_ID;
+    givenVsumMember(callerId, new Vsum(), VsumRole.VIEWER);
 
-    assertThatThrownBy(() -> service.updateMetaModelEcore(email, 1L, 10L, "<edited/>"))
+    assertThatThrownBy(() -> service.updateMetaModelEcore(callerId, 1L, 10L, "<edited/>"))
         .isInstanceOf(AccessDeniedException.class);
     verifyNoInteractions(metaModelService);
     verifyNoInteractions(applicationEventPublisher);
@@ -316,13 +314,13 @@ class VsumServiceTest {
 
   @Test
   void updateMetaModelEcore_throwsNotFound_whenMetaModelNotInVsum() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum vsum = new Vsum();
-    givenVsumMember(email, vsum, VsumRole.MEMBER);
+    givenVsumMember(callerId, vsum, VsumRole.MEMBER);
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.updateMetaModelEcore(email, 1L, 10L, "<edited/>"))
+    assertThatThrownBy(() -> service.updateMetaModelEcore(callerId, 1L, 10L, "<edited/>"))
         .isInstanceOf(NotFoundException.class);
     verifyNoInteractions(metaModelService);
     verifyNoInteractions(applicationEventPublisher);
@@ -330,43 +328,43 @@ class VsumServiceTest {
 
   @Test
   void findById_returnsMapped_whenOwned() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum entity = new Vsum();
     entity.setId(9L);
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(9L, email))
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(9L, callerId))
         .thenReturn(Optional.of(entity));
 
     VsumResponse dto = new VsumResponse();
     dto.setId(9L);
     when(vsumMapper.toVsumResponse(entity)).thenReturn(dto);
 
-    VsumResponse result = service.findById(email, 9L);
+    VsumResponse result = service.findById(callerId, 9L);
 
     assertThat(result.getId()).isEqualTo(9L);
   }
 
   @Test
   void findById_throwsNotFound_whenMissing() {
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(9L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(9L, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.findById(email, 9L))
+    assertThatThrownBy(() -> service.findById(callerId, 9L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
   }
 
   @Test
   void remove_setsRemovedAtSavesAndPublishesTheRemoval_whenOwned() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum entity = new Vsum();
     entity.setId(3L);
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(3L, email))
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(3L, callerId))
         .thenReturn(Optional.of(entity));
 
     when(vsumRepository.save(any(Vsum.class))).thenAnswer(inv -> inv.getArgument(0));
 
-    Vsum result = service.remove(email, 3L);
+    Vsum result = service.remove(callerId, 3L);
 
     assertThat(result.getRemovedAt()).isNotNull();
     assertThat(result.getRemovedAt()).isBeforeOrEqualTo(Instant.now());
@@ -377,11 +375,11 @@ class VsumServiceTest {
 
   @Test
   void remove_throwsNotFound_whenMissing() {
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_emailAndRemovedAtIsNull(3L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndRemovedAtIsNull(3L, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.remove(email, 3L))
+    assertThatThrownBy(() -> service.remove(callerId, 3L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
     verifyNoInteractions(applicationEventPublisher);
@@ -389,10 +387,10 @@ class VsumServiceTest {
 
   @Test
   void findVsumWithDetails_handlesNullChildLists_metaModelsAndRelations() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
 
     User user = new User();
-    user.setEmail(email);
+    user.setId(callerId);
 
     Vsum vsum = new Vsum();
     vsum.setId(77L);
@@ -404,14 +402,13 @@ class VsumServiceTest {
     vsumUser.setVsum(vsum);
     vsum.setVsumUsers(Set.of(vsumUser));
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(77L)).thenReturn(Optional.of(vsum));
 
     VsumMetaModelResponse base = new VsumMetaModelResponse();
     when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(base);
 
-    VsumMetaModelResponse result = service.findVsumWithDetails(email, 77L);
+    VsumMetaModelResponse result = service.findVsumWithDetails(callerId, 77L);
 
     assertThat(result.getMetaModels()).isNotNull().isEmpty();
     assertThat(result.getMetaModelsRelation()).isNotNull().isEmpty();
@@ -421,10 +418,10 @@ class VsumServiceTest {
 
   @Test
   void findVsumWithDetails_mapsLists_whenPresent() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
 
     User user = new User();
-    user.setEmail(email);
+    user.setId(callerId);
 
     Vsum vsum = new Vsum();
     vsum.setId(78L);
@@ -446,8 +443,7 @@ class VsumServiceTest {
     VsumView view = new VsumView();
     view.setId(901L);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(78L)).thenReturn(Optional.of(vsum));
     when(vsumViewRepository.findAllByVsum(vsum)).thenReturn(List.of(view));
 
@@ -465,7 +461,7 @@ class VsumServiceTest {
     viewResp.setAssignedModels(List.of(mmResp));
     when(vsumViewMapper.toViewsResponse(view)).thenReturn(viewResp);
 
-    VsumMetaModelResponse result = service.findVsumWithDetails(email, 78L);
+    VsumMetaModelResponse result = service.findVsumWithDetails(callerId, 78L);
 
     assertThat(result.getMetaModels()).containsExactly(mmResp);
     assertThat(result.getMetaModels())
@@ -478,20 +474,19 @@ class VsumServiceTest {
 
   @Test
   void findVsumWithDetails_throwsNotFound_whenMissing() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
 
     User user = new User();
-    user.setEmail(email);
+    user.setId(callerId);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.findVsumWithDetails(email, 1L))
+    assertThatThrownBy(() -> service.findVsumWithDetails(callerId, 1L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
-    verify(userRepository).findByEmailIgnoreCaseAndRemovedAtIsNull(email);
+    verify(userRepository).findByIdAndRemovedAtIsNull(callerId);
     verify(vsumRepository).findByIdAndRemovedAtIsNull(1L);
   }
 
@@ -537,11 +532,8 @@ class VsumServiceTest {
 
   @Test
   void findVsumWithDetails_throwsAccessDenied_whenCallerIsNotProjectUser() {
-    String email = "outsider@ex.com";
-
     User caller = new User();
     caller.setId(1L);
-    caller.setEmail(email);
 
     User owner = new User();
     owner.setId(2L);
@@ -556,11 +548,11 @@ class VsumServiceTest {
     ownerVsumUser.setRole(VsumRole.OWNER);
     vsum.setVsumUsers(Set.of(ownerVsumUser));
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(caller));
+    Long callerId = 1L;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(caller));
     when(vsumRepository.findByIdAndRemovedAtIsNull(80L)).thenReturn(Optional.of(vsum));
 
-    assertThatThrownBy(() -> service.findVsumWithDetails(email, 80L))
+    assertThatThrownBy(() -> service.findVsumWithDetails(callerId, 80L))
         .isInstanceOf(AccessDeniedException.class);
 
     verifyNoInteractions(vsumMapper, vsumViewRepository);
@@ -571,11 +563,9 @@ class VsumServiceTest {
    * lists the memberships in the given order.
    */
   private VsumMetaModelResponse findVsumWithDetailsAsCallerWithRoles(VsumRole... roles) {
-    String email = "u@ex.com";
 
     User user = new User();
     user.setId(CALLER_ID);
-    user.setEmail(email);
 
     Vsum vsum = new Vsum();
     vsum.setId(79L);
@@ -586,12 +576,12 @@ class VsumServiceTest {
     }
     vsum.setVsumUsers(vsumUsers);
 
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull(email))
-        .thenReturn(Optional.of(user));
+    Long callerId = CALLER_ID;
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(79L)).thenReturn(Optional.of(vsum));
     when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(new VsumMetaModelResponse());
 
-    return service.findVsumWithDetails(email, 79L);
+    return service.findVsumWithDetails(callerId, 79L);
   }
 
   @Test
@@ -612,8 +602,8 @@ class VsumServiceTest {
     y.setVsum(b);
     y.setRole(VsumRole.MEMBER);
 
-    String email = "u@ex.com";
-    when(vsumUserRepository.findAllByUser_EmailAndVsum_RemovedAtIsNull(email, Pageable.ofSize(1)))
+    Long callerId = CALLER_ID;
+    when(vsumUserRepository.findAllByUser_IdAndVsum_RemovedAtIsNull(callerId, Pageable.ofSize(1)))
         .thenReturn(List.of(x, y));
 
     VsumResponse ra = new VsumResponse();
@@ -632,7 +622,7 @@ class VsumServiceTest {
               return dto;
             });
 
-    List<VsumResponse> result = service.findAllByUser(email, null, Pageable.ofSize(1));
+    List<VsumResponse> result = service.findAllByUser(callerId, null, Pageable.ofSize(1));
 
     assertThat(result).extracting(VsumResponse::getId).containsExactly(1L, 2L);
     assertThat(result)
@@ -642,14 +632,14 @@ class VsumServiceTest {
 
   @Test
   void update_throwsNotFound_whenNotOwnedOrMissing() {
-    String email = "u@ex.com";
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(7L, email))
+    Long callerId = CALLER_ID;
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            7L, callerId))
         .thenReturn(Optional.empty());
 
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
 
-    assertThatThrownBy(() -> service.update(email, 7L, put))
+    assertThatThrownBy(() -> service.update(callerId, 7L, put))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
@@ -659,20 +649,20 @@ class VsumServiceTest {
 
   @Test
   void update_delegatesTheSyncToVsumSyncService_withHistory() {
-    String email = "u@ex.com";
+    Long callerId = CALLER_ID;
     Vsum vsum = new Vsum();
     vsum.setId(1L);
     User member = new User();
-    member.setEmail(email);
+    member.setId(callerId);
     VsumUser vsumUser = vsumUser(vsum, member);
     vsumUser.setRole(VsumRole.MEMBER);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(1L, email))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, callerId))
         .thenReturn(Optional.of(vsumUser));
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
     when(vsumSyncService.applySyncChanges(vsum, member, put, true)).thenReturn(vsum);
 
-    Vsum result = service.update(email, 1L, put);
+    Vsum result = service.update(callerId, 1L, put);
 
     assertThat(result).isSameAs(vsum);
     verify(applicationEventPublisher).publishEvent(new VsumChangedByUserEvent(1L));
@@ -681,11 +671,11 @@ class VsumServiceTest {
 
   @Test
   void update_throwsAccessDenied_whenViewer() {
-    String email = "u@ex.com";
-    givenVsumMember(email, new Vsum(), VsumRole.VIEWER);
+    Long callerId = CALLER_ID;
+    givenVsumMember(callerId, new Vsum(), VsumRole.VIEWER);
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
 
-    assertThatThrownBy(() -> service.update(email, 1L, put))
+    assertThatThrownBy(() -> service.update(callerId, 1L, put))
         .isInstanceOf(AccessDeniedException.class);
     verifyNoInteractions(vsumSyncService);
     verifyNoInteractions(applicationEventPublisher);
@@ -701,8 +691,8 @@ class VsumServiceTest {
     VsumUser u1 = VsumUser.builder().vsum(vsum1).build();
     VsumUser u2 = VsumUser.builder().vsum(vsum2).build();
 
-    String callerEmail = "user@x.test";
-    when(vsumUserRepository.findAllByUser_EmailAndVsum_RemovedAtIsNotNull(callerEmail, pageable))
+    Long callerId = CALLER_ID;
+    when(vsumUserRepository.findAllByUser_IdAndVsum_RemovedAtIsNotNull(callerId, pageable))
         .thenReturn(List.of(u1, u2));
 
     when(vsumMapper.toVsumResponse(any(Vsum.class)))
@@ -714,11 +704,11 @@ class VsumServiceTest {
               return resp;
             });
 
-    List<VsumResponse> result = service.findAllRemoved(callerEmail, pageable);
+    List<VsumResponse> result = service.findAllRemoved(callerId, pageable);
 
     assertThat(result).hasSize(2);
     verify(vsumUserRepository, times(1))
-        .findAllByUser_EmailAndVsum_RemovedAtIsNotNull(callerEmail, pageable);
+        .findAllByUser_IdAndVsum_RemovedAtIsNotNull(callerId, pageable);
     verify(vsumMapper, times(2)).toVsumResponse(any(Vsum.class));
   }
 
@@ -727,13 +717,13 @@ class VsumServiceTest {
     Vsum entity = new Vsum();
     entity.setId(42L);
     entity.setRemovedAt(Instant.now());
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            42L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            42L, callerId))
         .thenReturn(Optional.of(entity));
     when(vsumRepository.save(any(Vsum.class))).thenAnswer(inv -> inv.getArgument(0));
 
-    service.recovery(email, 42L);
+    service.recovery(callerId, 42L);
 
     assertThat(entity.getRemovedAt()).isNull();
     verify(vsumRepository).save(entity);
@@ -741,12 +731,12 @@ class VsumServiceTest {
 
   @Test
   void recovery_throwsNotFound_whenMissing() {
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            99L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            99L, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.recovery(email, 99L))
+    assertThatThrownBy(() -> service.recovery(callerId, 99L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
@@ -758,12 +748,12 @@ class VsumServiceTest {
     Vsum entity = new Vsum();
     entity.setId(42L);
     entity.setRemovedAt(Instant.now());
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            42L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            42L, callerId))
         .thenReturn(Optional.of(entity));
 
-    service.deletePermanently(email, 42L);
+    service.deletePermanently(callerId, 42L);
 
     verify(vsumCleanupService).deleteProjectData(entity);
     verify(applicationEventPublisher).publishEvent(new VsumRemovedEvent(42L));
@@ -772,12 +762,12 @@ class VsumServiceTest {
 
   @Test
   void deletePermanently_throwsNotFound_whenNotOwnedOrNotInTrash() {
-    String email = "u@ex.com";
-    when(vsumRepository.findByIdAndUser_EmailAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
-            99L, email))
+    Long callerId = CALLER_ID;
+    when(vsumRepository.findByIdAndUser_IdAndUser_RemovedAtIsNullAndRemovedAtIsNotNull(
+            99L, callerId))
         .thenReturn(Optional.empty());
 
-    assertThatThrownBy(() -> service.deletePermanently(email, 99L))
+    assertThatThrownBy(() -> service.deletePermanently(callerId, 99L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
 
@@ -791,7 +781,7 @@ class VsumServiceTest {
 
     transaction.executeWithoutResult(
         status -> {
-          service.updateMetaModelEcore(EDITOR_EMAIL, 1L, 10L, "<edited/>");
+          service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>");
           verifyNoInteractions(vsumValidationService);
         });
 
@@ -805,7 +795,7 @@ class VsumServiceTest {
 
     transaction.executeWithoutResult(
         status -> {
-          service.updateMetaModelEcore(EDITOR_EMAIL, 1L, 10L, "<edited/>");
+          service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>");
           status.setRollbackOnly();
         });
 
@@ -823,7 +813,7 @@ class VsumServiceTest {
     assertThatThrownBy(
             () ->
                 transaction.executeWithoutResult(
-                    status -> service.updateMetaModelEcore(EDITOR_EMAIL, 1L, 10L, "<edited/>")))
+                    status -> service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>")))
         .isInstanceOf(SetupServiceException.class);
 
     verifyNoInteractions(vsumValidationService);
@@ -834,7 +824,7 @@ class VsumServiceTest {
   void updateMetaModelEcore_doesNotRequestValidation_withoutATransaction() {
     givenEditableMetaModel();
 
-    service.updateMetaModelEcore(EDITOR_EMAIL, 1L, 10L, "<edited/>");
+    service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>");
 
     verifyNoInteractions(vsumValidationService);
   }
@@ -848,7 +838,7 @@ class VsumServiceTest {
     TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
 
     transaction.executeWithoutResult(
-        status -> service.updateMetaModelEcore(EDITOR_EMAIL, 1L, 10L, "<edited/>"));
+        status -> service.updateMetaModelEcore(EDITOR_ID, 1L, 10L, "<edited/>"));
 
     verify(vsumValidationService).requestValidation(1L);
   }
@@ -856,7 +846,7 @@ class VsumServiceTest {
   @Test
   void updateMetaModelName_requestsValidationAfterTheCommit_whenTheNameChanged() {
     Vsum vsum = new Vsum();
-    givenVsumMember(EDITOR_EMAIL, vsum, VsumRole.OWNER);
+    givenVsumMember(EDITOR_ID, vsum, VsumRole.OWNER);
     VsumMetaModel vsumMetaModel = vsumMetaModel(vsum, clonedMetaModel(101L, 10L));
     vsumMetaModel.setName("Old");
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
@@ -864,7 +854,7 @@ class VsumServiceTest {
     TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
 
     transaction.executeWithoutResult(
-        status -> service.updateMetaModelName(EDITOR_EMAIL, 1L, 10L, "New"));
+        status -> service.updateMetaModelName(EDITOR_ID, 1L, 10L, "New"));
 
     verify(vsumValidationService).requestValidation(1L);
   }
@@ -872,7 +862,7 @@ class VsumServiceTest {
   @Test
   void updateMetaModelName_doesNotRequestValidation_whenTheNameIsUnchanged() {
     Vsum vsum = new Vsum();
-    givenVsumMember(EDITOR_EMAIL, vsum, VsumRole.MEMBER);
+    givenVsumMember(EDITOR_ID, vsum, VsumRole.MEMBER);
     VsumMetaModel vsumMetaModel = vsumMetaModel(vsum, clonedMetaModel(101L, 10L));
     vsumMetaModel.setName("Same");
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
@@ -880,7 +870,7 @@ class VsumServiceTest {
     TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
 
     transaction.executeWithoutResult(
-        status -> service.updateMetaModelName(EDITOR_EMAIL, 1L, 10L, "Same"));
+        status -> service.updateMetaModelName(EDITOR_ID, 1L, 10L, "Same"));
 
     verifyNoInteractions(vsumValidationService);
     verifyNoInteractions(applicationEventPublisher);
@@ -893,9 +883,8 @@ class VsumServiceTest {
     User member = new User();
     VsumUser vsumUser = vsumUser(vsum, member);
     vsumUser.setRole(VsumRole.MEMBER);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                1L, EDITOR_EMAIL))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, EDITOR_ID))
         .thenReturn(Optional.of(vsumUser));
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
     when(vsumSyncService.applySyncChanges(vsum, member, put, true)).thenReturn(vsum);
@@ -903,7 +892,7 @@ class VsumServiceTest {
 
     transaction.executeWithoutResult(
         status -> {
-          service.update(EDITOR_EMAIL, 1L, put);
+          service.update(EDITOR_ID, 1L, put);
           verifyNoInteractions(vsumValidationService);
         });
 
@@ -916,9 +905,8 @@ class VsumServiceTest {
     User member = new User();
     VsumUser vsumUser = vsumUser(vsum, member);
     vsumUser.setRole(VsumRole.MEMBER);
-    when(vsumUserRepository
-            .findByVsum_IdAndUser_EmailAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
-                1L, EDITOR_EMAIL))
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            1L, EDITOR_ID))
         .thenReturn(Optional.of(vsumUser));
     VsumSyncChangesPutRequest put = new VsumSyncChangesPutRequest();
     when(vsumSyncService.applySyncChanges(vsum, member, put, true)).thenReturn(vsum);
@@ -926,7 +914,7 @@ class VsumServiceTest {
 
     transaction.executeWithoutResult(
         status -> {
-          service.update(EDITOR_EMAIL, 1L, put);
+          service.update(EDITOR_ID, 1L, put);
           status.setRollbackOnly();
         });
 
@@ -982,18 +970,16 @@ class VsumServiceTest {
   void findVsumWithDetails_doesNotListRemovedMetaModels() {
     User user = new User();
     user.setId(7L);
-    user.setEmail("u@ex.com");
     Vsum vsum = new Vsum();
     vsum.setId(79L);
     VsumUser member = vsumUser(vsum, user);
     member.setRole(VsumRole.MEMBER);
     vsum.setVsumUsers(java.util.Set.of(member));
-    when(userRepository.findByEmailIgnoreCaseAndRemovedAtIsNull("u@ex.com"))
-        .thenReturn(Optional.of(user));
+    when(userRepository.findByIdAndRemovedAtIsNull(7L)).thenReturn(Optional.of(user));
     when(vsumRepository.findByIdAndRemovedAtIsNull(79L)).thenReturn(Optional.of(vsum));
     when(vsumMapper.toVsumMetaModelResponse(vsum)).thenReturn(new VsumMetaModelResponse());
 
-    VsumMetaModelResponse result = service.findVsumWithDetails("u@ex.com", 79L);
+    VsumMetaModelResponse result = service.findVsumWithDetails(7L, 79L);
 
     assertThat(result.getRemovedMetaModels()).isNull();
     assertThat(result.getRemovedMetaModelsRelation()).isNull();
@@ -1137,12 +1123,11 @@ class VsumServiceTest {
   void updateMetaModelEcoreForService_savesWithoutMembershipCheckGenModelOrEvent() {
     MetaModel projectMetaModel = givenServiceMetaModel();
     byte[] content = "<edited/>".getBytes(StandardCharsets.UTF_8);
-    when(metaModelService.updateProjectEcoreWithoutGenModel(projectMetaModel, content))
-        .thenReturn(true);
+    when(metaModelService.updateProjectEcore(projectMetaModel, content)).thenReturn(true);
 
     service.updateMetaModelEcoreForService(1L, 10L, "<edited/>");
 
-    verify(metaModelService).updateProjectEcoreWithoutGenModel(projectMetaModel, content);
+    verify(metaModelService).updateProjectEcore(projectMetaModel, content);
     verifyNoMoreInteractions(metaModelService);
     verifyNoInteractions(vsumUserRepository);
     verifyNoInteractions(applicationEventPublisher);
@@ -1151,7 +1136,7 @@ class VsumServiceTest {
   @Test
   void updateMetaModelEcoreForService_requestsValidationOnlyAfterTheCommit() {
     MetaModel projectMetaModel = givenServiceMetaModel();
-    when(metaModelService.updateProjectEcoreWithoutGenModel(
+    when(metaModelService.updateProjectEcore(
             projectMetaModel, "<edited/>".getBytes(StandardCharsets.UTF_8)))
         .thenReturn(true);
     TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
@@ -1168,7 +1153,7 @@ class VsumServiceTest {
   @Test
   void updateMetaModelEcoreForService_doesNotRequestValidation_whenTheContentIsUnchanged() {
     MetaModel projectMetaModel = givenServiceMetaModel();
-    when(metaModelService.updateProjectEcoreWithoutGenModel(
+    when(metaModelService.updateProjectEcore(
             projectMetaModel, "<same/>".getBytes(StandardCharsets.UTF_8)))
         .thenReturn(false);
     TransactionTemplate transaction = new TransactionTemplate(new NoOpTransactionManager());
@@ -1241,7 +1226,7 @@ class VsumServiceTest {
 
   private MetaModel givenEditableMetaModel() {
     Vsum vsum = new Vsum();
-    givenVsumMember(EDITOR_EMAIL, vsum, VsumRole.MEMBER);
+    givenVsumMember(EDITOR_ID, vsum, VsumRole.MEMBER);
     MetaModel projectMetaModel = clonedMetaModel(101L, 10L);
     when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
         .thenReturn(Optional.of(vsumMetaModel(vsum, projectMetaModel)));

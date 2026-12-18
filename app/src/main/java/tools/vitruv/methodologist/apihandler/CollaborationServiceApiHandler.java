@@ -1,6 +1,7 @@
 package tools.vitruv.methodologist.apihandler;
 
 import io.netty.channel.ChannelOption;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import lombok.extern.slf4j.Slf4j;
@@ -15,12 +16,14 @@ import org.springframework.web.reactive.function.client.WebClientRequestExceptio
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.netty.http.client.HttpClient;
 import reactor.util.retry.Retry;
+import tools.vitruv.methodologist.exception.LatestChangesNotSavedException;
 
 /**
  * Component responsible for calling the internal API of the collaboration server, which keeps the
  * shared document of every open project. The backend tells it to reload a changed project, to close
- * a removed one, and to check the open connections of a project or a user again after access was
- * taken away. No notification has a body.
+ * a removed one, to check the open connections of a project or a user again after access was taken
+ * away, to save a project's latest changes before it is published, and to fetch a project's publish
+ * status again after a publish started or ended. No request has a body.
  *
  * <p>The backend authenticates as its own service account (Keycloak client {@code
  * methodologist-backend}, realm role {@code methodologist-backend}) with the client credentials
@@ -31,9 +34,11 @@ import reactor.util.retry.Retry;
 @Component
 public class CollaborationServiceApiHandler {
   public static final String RELOAD_URL = "/internal/projects/{id}/reload";
+  public static final String FLUSH_URL = "/internal/projects/{id}/flush";
   public static final String CLOSE_URL = "/internal/projects/{id}/close";
   public static final String CHECK_ACCESS_URL = "/internal/projects/{id}/check-access";
   public static final String CHECK_USER_ACCESS_URL = "/internal/users/{id}/check-access";
+  public static final String PUBLISH_STATUS_URL = "/internal/projects/{id}/publish-status";
   public static final int CONNECT_TIMEOUT_IN_MILLIS = 2_000;
   public static final int RESPONSE_TIMEOUT_IN_SECONDS = 3;
 
@@ -119,6 +124,29 @@ public class CollaborationServiceApiHandler {
   }
 
   /**
+   * Asks the collaboration server to write the changes of the given VSUM's shared document back
+   * now, e.g. before publishing, since it otherwise writes them back only seconds later. Blocks
+   * until they are written. Does nothing if the integration is disabled.
+   *
+   * <p>Failures are retried like those of {@link #requestReload(Long)}.
+   *
+   * @param vsumId the id of the VSUM
+   * @throws LatestChangesNotSavedException if the collaboration server could not write them back
+   *     ({@code 409}); its message contains the reason
+   * @throws org.springframework.web.reactive.function.client.WebClientException if the
+   *     collaboration server cannot be reached or answers with another error, also after the
+   *     retries
+   * @throws RuntimeException if no access token can be fetched from Keycloak
+   */
+  public void requestFlush(Long vsumId) {
+    try {
+      send(FLUSH_URL, vsumId);
+    } catch (WebClientResponseException.Conflict e) {
+      throw new LatestChangesNotSavedException(e.getResponseBodyAsString(StandardCharsets.UTF_8));
+    }
+  }
+
+  /**
    * Tells the collaboration server that the given VSUM was moved to the trash or deleted, so it
    * drops the project's shared document without writing it back and disconnects the users who still
    * have it open. Does nothing if the integration is disabled.
@@ -169,6 +197,23 @@ public class CollaborationServiceApiHandler {
    */
   public void requestUserAccessCheck(Long userId) {
     send(CHECK_USER_ACCESS_URL, userId);
+  }
+
+  /**
+   * Tells the collaboration server that a publish of the given VSUM started or ended. The
+   * collaboration server then asks the backend for the VSUM's publish status and shares it with the
+   * users who have the project open. Does nothing if the integration is disabled.
+   *
+   * <p>Failures are retried like those of {@link #requestReload(Long)}. Blocks until the
+   * collaboration server accepted the request or all attempts failed.
+   *
+   * @param vsumId the id of the published VSUM
+   * @throws org.springframework.web.reactive.function.client.WebClientException if the
+   *     collaboration server cannot be reached or answers with an error, also after the retries
+   * @throws RuntimeException if no access token can be fetched from Keycloak
+   */
+  public void notifyPublishStatusChanged(Long vsumId) {
+    send(PUBLISH_STATUS_URL, vsumId);
   }
 
   private void send(String uri, Long id) {
