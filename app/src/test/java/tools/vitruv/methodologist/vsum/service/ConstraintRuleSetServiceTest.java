@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCESS;
 
@@ -19,9 +20,11 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
+import tools.vitruv.methodologist.general.event.VsumRuleSetsChangedEvent;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
@@ -42,6 +45,7 @@ class ConstraintRuleSetServiceTest {
   @Mock ConstraintRuleSetRepository ruleSetRepository;
   @Mock VsumRepository vsumRepository;
   @Mock UserRepository userRepository;
+  @Mock ApplicationEventPublisher applicationEventPublisher;
 
   private User user;
   private Vsum vsum;
@@ -152,6 +156,7 @@ class ConstraintRuleSetServiceTest {
 
     verify(ruleSetRepository, never()).save(any());
     verify(ruleSetRepository, never()).delete(any());
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   private void makeCallerViewer() {
@@ -206,6 +211,7 @@ class ConstraintRuleSetServiceTest {
     assertThat(response.color()).isEqualTo("#ff0000");
     assertThat(response.description()).isEqualTo("my desc");
     assertThat(response.oclContent()).isEqualTo("context X inv: 1=1");
+    verify(applicationEventPublisher).publishEvent(new VsumRuleSetsChangedEvent(10L));
   }
 
   @Test
@@ -353,6 +359,7 @@ class ConstraintRuleSetServiceTest {
     assertThat(response.color()).isEqualTo("#00ff00");
     assertThat(response.description()).isEqualTo("new desc");
     assertThat(response.oclContent()).isEqualTo("context Y inv: 2=2");
+    verify(applicationEventPublisher).publishEvent(new VsumRuleSetsChangedEvent(10L));
   }
 
   @Test
@@ -395,6 +402,7 @@ class ConstraintRuleSetServiceTest {
     assertThatThrownBy(() -> service.update(1L, 10L, 999L, req))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("RuleSet not found");
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
@@ -445,6 +453,7 @@ class ConstraintRuleSetServiceTest {
     service.delete(1L, 10L, 100L);
 
     verify(ruleSetRepository).delete(ruleSet);
+    verify(applicationEventPublisher).publishEvent(new VsumRuleSetsChangedEvent(10L));
   }
 
   @Test
@@ -455,6 +464,7 @@ class ConstraintRuleSetServiceTest {
     assertThatThrownBy(() -> service.delete(1L, 10L, 999L))
         .isInstanceOf(NotFoundException.class)
         .hasMessageContaining("RuleSet not found");
+    verifyNoInteractions(applicationEventPublisher);
   }
 
   @Test
