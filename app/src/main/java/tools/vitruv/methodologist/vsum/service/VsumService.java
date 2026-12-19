@@ -29,6 +29,7 @@ import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
 import tools.vitruv.methodologist.general.event.VsumChangedByUserEvent;
 import tools.vitruv.methodologist.general.event.VsumRemovedEvent;
+import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.log.AuditLog;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
@@ -272,6 +273,29 @@ public class VsumService {
     if (changed) {
       applicationEventPublisher.publishEvent(new VsumChangedByUserEvent(vsumId));
     }
+  }
+
+  /**
+   * Returns the Ecore content of a meta model within any VSUM, without a membership check. Used by
+   * the collaboration server's service account, which loads it into the project's shared document.
+   *
+   * <p>The content is that of the VSUM's own copy of the meta model, as {@link
+   * #updateMetaModelEcoreForService} saves it, decoded as UTF-8. Nothing is changed: no GenModel is
+   * generated and no event is published.
+   *
+   * @param vsumId the VSUM containing the meta model
+   * @param sourceMetaModelId the ID of the source meta model in the model library
+   * @return the Ecore content; empty if the copy has none
+   * @throws NotFoundException if the VSUM is not found or removed, or the meta model is not part of
+   *     it (also if it was removed from the VSUM)
+   */
+  @Transactional(readOnly = true)
+  public String findMetaModelEcoreForService(Long vsumId, Long sourceMetaModelId) {
+    MetaModel projectMetaModel =
+        findVsumMetaModel(findActiveVsum(vsumId), sourceMetaModelId).getMetaModel();
+    FileStorage ecoreFile = projectMetaModel.getEcoreFile();
+    byte[] content = ecoreFile == null ? null : ecoreFile.getData();
+    return content == null ? "" : new String(content, StandardCharsets.UTF_8);
   }
 
   /**

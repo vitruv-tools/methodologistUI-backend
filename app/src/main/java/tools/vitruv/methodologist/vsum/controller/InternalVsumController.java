@@ -16,6 +16,7 @@ import tools.vitruv.methodologist.ResponseTemplateDto;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumMetaModelEcorePutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMemberAccessResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelEcoreResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumPublishStatusResponse;
 import tools.vitruv.methodologist.vsum.service.VsumService;
@@ -26,7 +27,8 @@ import tools.vitruv.methodologist.vsum.service.VsumVersionService;
  * of their users back, also when no user is connected anymore. It also lists a project's members
  * when it checks its open connections again, after the backend told it that access to the project
  * was taken away, and reads a project's publish status after the backend told it that a publish
- * started or ended.
+ * started or ended. It reads and saves the Ecore of a project's meta models, which its users edit
+ * in the shared document.
  *
  * <p>Only the collaboration server's service account (realm role {@code collaboration-service}) may
  * call them, and it may do so for any project, without a membership check. User tokens get 403.
@@ -115,6 +117,26 @@ public class InternalVsumController {
       @Valid @RequestBody VsumSyncChangesPutRequest vsumSyncChangesPutRequest) {
     vsumService.updateForService(id, vsumSyncChangesPutRequest);
     return ResponseTemplateDto.<Void>builder().message(VSUM_UPDATED_SUCCESSFULLY).build();
+  }
+
+  /**
+   * Returns the Ecore content of a meta model within any VSUM: that of the project's own copy, as
+   * {@code PUT} on the same path saves it. Answers {@code 404} if the VSUM is missing or in the
+   * trash or the meta model is not part of it.
+   *
+   * @param vsumId the VSUM containing the meta model
+   * @param metaModelId the source meta-model ID from the model library
+   * @return a {@link ResponseTemplateDto} wrapping the {@link VsumMetaModelEcoreResponse}
+   */
+  @GetMapping("/v1/vsums/{vsumId}/meta-models/{metaModelId}/ecore")
+  @PreAuthorize("hasRole('collaboration-service')")
+  public ResponseTemplateDto<VsumMetaModelEcoreResponse> findMetaModelEcore(
+      @PathVariable Long vsumId, @PathVariable Long metaModelId) {
+    return ResponseTemplateDto.<VsumMetaModelEcoreResponse>builder()
+        .data(
+            new VsumMetaModelEcoreResponse(
+                vsumService.findMetaModelEcoreForService(vsumId, metaModelId)))
+        .build();
   }
 
   /**
