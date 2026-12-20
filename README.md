@@ -11,8 +11,8 @@
 A Spring Boot backend that validates EMF metamodels, manages VSUM structures, and integrates with Keycloak for
 authentication and authorization.
 
-This README describes how to build, configure, and run the application locally, including a recommended Keycloak setup
-using Docker Compose and the included realm template.
+This README describes how to build, configure, and run the application locally, with the shared Keycloak of
+[VitruvAuthService](https://github.com/vitruv-tools/VitruvAuthService).
 
 ---
 
@@ -27,9 +27,6 @@ using Docker Compose and the included realm template.
     - Version history
 - Health checks
 - Keycloak setup (REQUIRED)
-    - Start Keycloak with Docker Compose
-    - Import the provided realm (methodologist)
-    - Automated realm import (optional)
 - Testing
 - Troubleshooting
 - Useful Docker commands
@@ -189,13 +186,14 @@ publish is running and get the new version without reloading.
 - **Best effort.** A notification that still fails, or a failing Keycloak, is only logged; the user's request still
   succeeds. If a check-access notification is lost this way, a removed user keeps an open connection until it
   reconnects.
-- **Keycloak.** `docker/keycloak/realm-template.json` contains the confidential client `methodologist-backend`
-  (client credentials grant) and the realm role `methodologist-backend` assigned to its service account, so a fresh
-  local Keycloak needs no manual setup. The collaboration server requires that role on its internal endpoints.
+- **Keycloak.** The realm of VitruvAuthService (`realm/methodologist.json`) contains the confidential client
+  `methodologist-backend` (client credentials grant) and the realm role `methodologist-backend` assigned to its service
+  account, so a fresh local Keycloak needs no manual setup. The collaboration server requires that role on its internal endpoints.
 - **Same Keycloak URL.** The collaboration server checks the token's issuer, which is the URL the backend requested
   the token from. Its `KEYCLOAK_URL` must therefore equal the backend's `third_api.keycloak.base_url`; otherwise
   every notification is rejected with `401` (logged as a warning by the backend).
-- **Secrets.** The secret in the realm template and in `application-dev.properties` is for local development only.
+- **Secrets.** The secret in VitruvAuthService's `.env.example` and in `application-dev.properties` is for local
+  development only.
   Outside development, regenerate the client secret in Keycloak (client `methodologist-backend` → *Credentials*) and
   pass it through external configuration or an environment variable; never commit it.
 
@@ -254,11 +252,11 @@ No other actuator endpoint is exposed. Keycloak and setup-service probes time ou
 curl http://localhost:9811/actuator/health/readiness
 ```
 
-The Docker Compose services have health checks too, so you can wait for the dependencies before
-starting the backend:
+The Docker Compose services have health checks too, so you can wait for the database before starting the backend
+(Keycloak runs from VitruvAuthService, see [Keycloak setup](#keycloak-setup-required)):
 
 ```bash
-docker compose up -d --wait methodologist-postgresdb keycloak-db keycloak
+docker compose up -d --wait methodologist-postgresdb
 ```
 
 ---
@@ -294,9 +292,6 @@ A simplified view of the repository layout (important folders only):
 
 ```
 / (repo root)
-├─ docker/                # Keycloak helpers and realm template
-│  └─ keycloak/
-│     └─ realm-template.json
 ├─ src/
 │  ├─ main/
 │  │  ├─ java/            # application sources
@@ -314,61 +309,25 @@ Adjust the structure above to match any additional modules in your clone.
 
 ## Keycloak setup (REQUIRED)
 
-The backend requires a Keycloak server with a realm named `methodologist`. The repository includes a realm template at:
-
-```
-docker/keycloak/realm-template.json
-```
-
-Two recommended ways to get Keycloak running locally are described below.
-
-### Option A — Start Keycloak using the repository Docker Compose
-
-If a `docker-compose.yaml` is present at the project root and contains a `keycloak` service, start it with:
+The backend needs the `methodologist` realm of the shared Keycloak, which has its own repository,
+[VitruvAuthService](https://github.com/vitruv-tools/VitruvAuthService) (realm `realm/methodologist.json`). Its local
+setup runs Keycloak on `http://localhost:7668`, the address `application-dev.properties` expects, and Mailpit for the
+e-mails Keycloak sends on `http://localhost:8025`:
 
 ```bash
-# from repo root
-docker compose up -d keycloak
+git clone https://github.com/vitruv-tools/VitruvAuthService.git
+cd VitruvAuthService
+cp .env.example .env
+docker compose -f compose.yaml -f compose.local.yaml up -d
 ```
 
-After the container is running, open the Admin Console (typically `http://localhost:8080/`) and log in with the admin
-credentials defined in the compose file.
+The realm has what the backend uses: the client `normal-customer-mobile-app` for the password sign-in of
+`POST /api/v1/users/login`, the client `methodologist-backend` for the backend's service account, and the realm role
+`user`. The admin login and the secret of `methodologist-backend` in its `.env.example` are the ones in
+`application-dev.properties`. Sign up in the frontend, or create users in Keycloak's admin console
+(`http://localhost:7668/admin/`).
 
-#### Import the `methodologist` realm via the Admin Console
-
-1. In the Keycloak Admin Console, click the realm selector (top-left) and choose **Add realm**.
-2. Select **Import** and upload `docker/keycloak/realm-template.json` from the repository.
-3. Confirm the import — the `methodologist` realm and its clients/roles will be created.
-
-### Option B — Run Keycloak directly with Docker (example)
-
-Run Keycloak in development mode (example using Keycloak 20+ `start-dev` image):
-
-```bash
-docker run --rm -p 8080:8080 \
-  -e KEYCLOAK_ADMIN=admin \
-  -e KEYCLOAK_ADMIN_PASSWORD=admin \
-  quay.io/keycloak/keycloak:latest \
-  start-dev
-```
-
-Then import the realm using the Admin Console as described above.
-
-### Automated import (optional)
-
-You can mount `docker/keycloak/realm-template.json` into the Keycloak container and use `KC_IMPORT` (or the import flag
-supported by your Keycloak image) to import the realm on first start. This behavior depends on the Keycloak distribution
-and version. Example (pseudo):
-
-```bash
-docker run --rm -p 8080:8080 \
-  -e KEYCLOAK_ADMIN=admin -e KEYCLOAK_ADMIN_PASSWORD=admin \
-  -v $(pwd)/docker/keycloak/realm-template.json:/opt/keycloak/data/import/realm-template.json \
-  -e KC_IMPORT=/opt/keycloak/data/import/realm-template.json \
-  quay.io/keycloak/keycloak:latest start-dev
-```
-
-Check your Keycloak image documentation for the exact environment variables / flags for automated import.
+Users of the Keycloak that this repository's `docker-compose.yaml` used to start don't carry over; sign up again.
 
 ---
 
@@ -392,8 +351,8 @@ docker pull testcontainers/ryuk:0.3.0
 ## Troubleshooting
 
 - Keycloak unreachable: verify the container is running `docker ps` and that the port mappings match your configuration.
-- Realm import issues: ensure the JSON is valid and compatible with the Keycloak version in use. Try the Admin Console
-  import if automated import fails.
+- Realm problems: run VitruvAuthService's `scripts/check.sh`, which starts its own Keycloak and checks the realm (see
+  its README).
 - Token / OAuth problems: verify client configuration (client id/secret, redirect URIs) in the `methodologist` realm and
   ensure application properties match.
 
