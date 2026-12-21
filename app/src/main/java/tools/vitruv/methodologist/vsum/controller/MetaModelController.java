@@ -11,6 +11,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -23,7 +24,9 @@ import tools.vitruv.methodologist.config.KeycloakAuthentication;
 import tools.vitruv.methodologist.vsum.controller.dto.request.MetaModelFilterRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.MetaModelPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.MetaModelPutRequest;
+import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelDependencyResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelResponse;
+import tools.vitruv.methodologist.vsum.service.MetaModelDependencyService;
 import tools.vitruv.methodologist.vsum.service.MetaModelService;
 
 /**
@@ -35,14 +38,18 @@ import tools.vitruv.methodologist.vsum.service.MetaModelService;
 @Validated
 public class MetaModelController {
   private final MetaModelService metaModelService;
+  private final MetaModelDependencyService metaModelDependencyService;
 
   /**
-   * Constructs a new MetaModelController with the specified service.
+   * Constructs a new MetaModelController with the specified services.
    *
    * @param metaModelService the service for metamodel operations
+   * @param metaModelDependencyService the service resolving the dependencies between metamodels
    */
-  public MetaModelController(MetaModelService metaModelService) {
+  public MetaModelController(
+      MetaModelService metaModelService, MetaModelDependencyService metaModelDependencyService) {
     this.metaModelService = metaModelService;
+    this.metaModelDependencyService = metaModelDependencyService;
   }
 
   /**
@@ -88,6 +95,28 @@ public class MetaModelController {
     Pageable pageable = PageRequest.of(pageNumber, pageSize, Sort.by("id").descending());
     return ResponseTemplateDto.<List<MetaModelResponse>>builder()
         .data(metaModelService.findAll(callerId, metaModelFilterRequest, pageable))
+        .build();
+  }
+
+  /**
+   * Resolves the library metamodels that a library metamodel depends on through the references of
+   * its Ecore file, transitively, so the UI can add them together with it.
+   *
+   * @param authentication the authentication object containing user identity information
+   * @param id the ID of the library metamodel
+   * @param vsumId optional ID of the VSUM the metamodel is added to; its metamodels are reused and
+   *     marked as already contained
+   * @return a {@link ResponseTemplateDto} containing the resolved dependency graph
+   */
+  @GetMapping("/v1/meta-models/{id}/dependencies")
+  @PreAuthorize("hasRole('user')")
+  public ResponseTemplateDto<MetaModelDependencyResponse> findDependencies(
+      KeycloakAuthentication authentication,
+      @PathVariable Long id,
+      @RequestParam(required = false) Long vsumId) {
+    Long callerId = authentication.getUserId();
+    return ResponseTemplateDto.<MetaModelDependencyResponse>builder()
+        .data(metaModelDependencyService.resolve(callerId, id, vsumId))
         .build();
   }
 
