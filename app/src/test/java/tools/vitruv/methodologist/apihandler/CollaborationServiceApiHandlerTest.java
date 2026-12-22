@@ -461,6 +461,33 @@ class CollaborationServiceApiHandlerTest {
   }
 
   @Test
+  void notifyRuleSetsChanged_postsToTheRuleSetsEndpoint_withTheServiceAccountToken()
+      throws InterruptedException {
+    givenTokens("service-token");
+    collaborationServer.enqueue(new MockResponse().setResponseCode(202));
+
+    handler.notifyRuleSetsChanged(7L);
+
+    RecordedRequest request = collaborationServer.takeRequest(1, TimeUnit.SECONDS);
+    assertThat(request).isNotNull();
+    assertThat(request.getMethod()).isEqualTo("POST");
+    assertThat(request.getPath()).isEqualTo("/internal/projects/7/rule-sets");
+    assertThat(request.getHeader(HttpHeaders.AUTHORIZATION)).isEqualTo("Bearer service-token");
+    assertThat(request.getBodySize()).isZero();
+  }
+
+  @Test
+  void notifyRuleSetsChanged_retries_whenTheCollaborationServerFails() {
+    givenTokens("service-token");
+    collaborationServer.enqueue(new MockResponse().setResponseCode(503));
+    collaborationServer.enqueue(new MockResponse().setResponseCode(202));
+
+    handler.notifyRuleSetsChanged(1L);
+
+    assertThat(collaborationServer.getRequestCount()).isEqualTo(2);
+  }
+
+  @Test
   void isTransient_onlyForFailuresThatMayPassWhenSentAgain() {
     assertThat(CollaborationServiceApiHandler.isTransient(responseError(500))).isTrue();
     assertThat(CollaborationServiceApiHandler.isTransient(responseError(502))).isTrue();

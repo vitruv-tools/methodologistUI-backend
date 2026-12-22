@@ -11,12 +11,14 @@ import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
 import tools.vitruv.methodologist.general.FileEnumType;
+import tools.vitruv.methodologist.general.event.VsumRuleSetsChangedEvent;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
@@ -29,7 +31,11 @@ import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.repository.ConstraintRuleSetRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
 
-/** Service for managing OCL constraint rule sets associated with VSUMs. */
+/**
+ * Service for managing OCL constraint rule sets associated with VSUMs. Every change publishes a
+ * {@link VsumRuleSetsChangedEvent}, so the collaboration server tells the other users of the VSUM
+ * once it is committed.
+ */
 @Service
 @Slf4j
 @AllArgsConstructor
@@ -39,6 +45,7 @@ public class ConstraintRuleSetService {
   ConstraintRuleSetRepository ruleSetRepository;
   VsumRepository vsumRepository;
   UserRepository userRepository;
+  ApplicationEventPublisher applicationEventPublisher;
 
   /**
    * Returns all rule sets for the given VSUM.
@@ -79,7 +86,9 @@ public class ConstraintRuleSetService {
             .oclFile(oclFile)
             .build();
 
-    return toResponse(ruleSetRepository.save(ruleSet));
+    RuleSetResponse response = toResponse(ruleSetRepository.save(ruleSet));
+    applicationEventPublisher.publishEvent(new VsumRuleSetsChangedEvent(vsumId));
+    return response;
   }
 
   /**
@@ -115,7 +124,9 @@ public class ConstraintRuleSetService {
       fillFileStorage(ruleSet.getOclFile(), request.name(), content, user);
     }
 
-    return toResponse(ruleSetRepository.save(ruleSet));
+    RuleSetResponse response = toResponse(ruleSetRepository.save(ruleSet));
+    applicationEventPublisher.publishEvent(new VsumRuleSetsChangedEvent(vsumId));
+    return response;
   }
 
   /**
@@ -134,6 +145,7 @@ public class ConstraintRuleSetService {
             .findByIdAndVsumId(ruleSetId, vsumId)
             .orElseThrow(() -> new NotFoundException("RuleSet"));
     ruleSetRepository.delete(ruleSet);
+    applicationEventPublisher.publishEvent(new VsumRuleSetsChangedEvent(vsumId));
   }
 
   // ── helpers ──────────────────────────────────────────────────────────────

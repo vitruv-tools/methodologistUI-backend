@@ -15,6 +15,7 @@ import tools.vitruv.methodologist.general.event.VsumAccessChangedEvent;
 import tools.vitruv.methodologist.general.event.VsumChangedByUserEvent;
 import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.event.VsumRemovedEvent;
+import tools.vitruv.methodologist.general.event.VsumRuleSetsChangedEvent;
 
 /**
  * Tells the collaboration server to reload a VSUM after a user's change to it has been committed,
@@ -23,7 +24,9 @@ import tools.vitruv.methodologist.general.event.VsumRemovedEvent;
  * from a VSUM, or a user removed their account, it tells the collaboration server to check the open
  * connections of that VSUM or user again, so users who lost access stop editing. After a publish of
  * a VSUM started or ended, it tells the collaboration server to fetch the VSUM's publish status
- * again, so everyone who has the project open sees it.
+ * again, so everyone who has the project open sees it. After a constraint rule set of a VSUM was
+ * created, updated or deleted, it tells the collaboration server, so everyone who has the project
+ * open loads the rule sets again.
  *
  * <p>The notifications are sent in the background, so the user's request does not wait for them,
  * and in the order of the commits. Each is sent at most once per committed change; a rolled-back
@@ -111,6 +114,17 @@ public class CollaborationReloadListener {
   }
 
   /**
+   * Schedules the rule-set notification of the VSUM whose rule sets changed. Runs only after the
+   * change has been committed; does nothing if the collaboration integration is disabled.
+   *
+   * @param event the committed change of a VSUM's rule sets
+   */
+  @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+  public void onVsumRuleSetsChanged(VsumRuleSetsChangedEvent event) {
+    schedule("Rule sets", VSUM, event.vsumId(), this::notifyRuleSetsChanged);
+  }
+
+  /**
    * Runs the notification on the executor.
    *
    * @param notification the kind of notification, for the log
@@ -177,6 +191,18 @@ public class CollaborationReloadListener {
     } catch (RuntimeException e) {
       log.warn(
           "Collaboration server could not be told that the publish status of VSUM {} changed",
+          vsumId,
+          e);
+    }
+  }
+
+  void notifyRuleSetsChanged(Long vsumId) {
+    try {
+      collaborationServiceApiHandler.notifyRuleSetsChanged(vsumId);
+      log.debug("Collaboration server told that the rule sets of VSUM {} changed", vsumId);
+    } catch (RuntimeException e) {
+      log.warn(
+          "Collaboration server could not be told that the rule sets of VSUM {} changed",
           vsumId,
           e);
     }

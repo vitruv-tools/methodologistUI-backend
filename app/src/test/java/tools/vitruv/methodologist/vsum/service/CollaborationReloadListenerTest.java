@@ -32,6 +32,7 @@ import tools.vitruv.methodologist.general.event.VsumAccessChangedEvent;
 import tools.vitruv.methodologist.general.event.VsumChangedByUserEvent;
 import tools.vitruv.methodologist.general.event.VsumPublishStatusChangedEvent;
 import tools.vitruv.methodologist.general.event.VsumRemovedEvent;
+import tools.vitruv.methodologist.general.event.VsumRuleSetsChangedEvent;
 
 @ExtendWith(MockitoExtension.class)
 class CollaborationReloadListenerTest {
@@ -354,6 +355,59 @@ class CollaborationReloadListenerTest {
     inOrder.verify(collaborationServiceApiHandler).notifyPublishStatusChanged(VSUM_ID);
     inOrder.verify(collaborationServiceApiHandler).requestReload(VSUM_ID);
     inOrder.verify(collaborationServiceApiHandler).notifyPublishStatusChanged(VSUM_ID);
+  }
+
+  @Test
+  void onVsumRuleSetsChanged_schedulesTheNotification_insteadOfSendingItOnTheCallersThread() {
+    when(collaborationServiceApiHandler.isEnabled()).thenReturn(true);
+
+    listener.onVsumRuleSetsChanged(new VsumRuleSetsChangedEvent(VSUM_ID));
+
+    assertThat(scheduled).hasSize(1);
+    verify(collaborationServiceApiHandler, never()).notifyRuleSetsChanged(anyLong());
+
+    runScheduled();
+
+    verify(collaborationServiceApiHandler, times(1)).notifyRuleSetsChanged(VSUM_ID);
+    verify(collaborationServiceApiHandler, never()).requestReload(anyLong());
+  }
+
+  @Test
+  void onVsumRuleSetsChanged_schedulesNothing_whenTheIntegrationIsDisabled() {
+    when(collaborationServiceApiHandler.isEnabled()).thenReturn(false);
+
+    listener.onVsumRuleSetsChanged(new VsumRuleSetsChangedEvent(VSUM_ID));
+
+    assertThat(scheduled).isEmpty();
+  }
+
+  @Test
+  void onVsumRuleSetsChanged_dropsAndLogsTheNotification_whenTheExecutorRejectsIt() {
+    when(collaborationServiceApiHandler.isEnabled()).thenReturn(true);
+    Executor rejecting =
+        task -> {
+          throw new TaskRejectedException("queue full or shut down");
+        };
+    CollaborationReloadListener rejectingListener =
+        new CollaborationReloadListener(collaborationServiceApiHandler, rejecting);
+
+    List<ILoggingEvent> events =
+        logsOf(
+            () -> rejectingListener.onVsumRuleSetsChanged(new VsumRuleSetsChangedEvent(VSUM_ID)));
+
+    assertThat(events)
+        .extracting(ILoggingEvent::getFormattedMessage)
+        .containsExactly("Rule sets of VSUM 7 not sent to the collaboration server: not scheduled");
+    verify(collaborationServiceApiHandler, never()).notifyRuleSetsChanged(anyLong());
+  }
+
+  @Test
+  void notifyRuleSetsChanged_swallowsFailuresOfTheCollaborationServer() {
+    doThrow(WebClientResponseException.create(404, "Not Found", null, null, null))
+        .when(collaborationServiceApiHandler)
+        .notifyRuleSetsChanged(VSUM_ID);
+
+    assertThatCode(() -> listener.notifyRuleSetsChanged(VSUM_ID)).doesNotThrowAnyException();
   }
 
   /** Runs the code and returns what {@link CollaborationReloadListener} logged. */
