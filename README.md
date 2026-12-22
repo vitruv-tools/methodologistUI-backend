@@ -42,7 +42,7 @@ and role-based access control.
 
 ## Requirements
 
-- Java 21
+- Java 25
 - Maven (recommended to use the included Maven Wrapper `./mvnw`)
 - Docker & Docker Compose (for Keycloak and integration testing)
 - Git (for cloning the repository)

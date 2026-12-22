@@ -26,8 +26,8 @@ role-based authorization. It exposes REST APIs consumed by the Methodologist UI.
 
 **Main technologies**
 
-- Java 21 (`maven.compiler.source/target = 21`); CI builds with a Temurin JDK 21 toolchain
-- Spring Boot 3.4.x — Web, WebFlux, WebSocket, Validation, Security, OAuth2 Resource Server, Data JPA, Mail
+- Java 25 (`java.version = 25`); CI builds with a Temurin JDK 25 toolchain
+- Spring Boot 3.5.x — Web, WebFlux, WebSocket, Validation, Security, OAuth2 Resource Server, Data JPA, Mail
 - Hibernate 6 / PostgreSQL, Flyway migrations, H2 for tests
 - Keycloak 25 (adapter + admin client)
 - Lombok, MapStruct, springdoc-openapi, Logback + logstash-logback-encoder
@@ -112,7 +112,7 @@ MapStruct mappers between entities and DTOs.
 
 ## Java Guidelines
 
-- Target Java 21 language level. Do not use language features beyond Java 21.
+- Target Java 25 language level. Do not use language features beyond Java 25.
 - Prefer modern Java where it improves clarity: records, `var` for obvious types, pattern matching
   for `instanceof` and `switch`, sealed types, text blocks, `List.of`/`Map.of`, streams for simple
   transformations.
