@@ -209,6 +209,33 @@ class InternalVsumControllerTest {
   }
 
   @Test
+  void readEcore_returnsAnyProjectsMetaModel_toTheServiceAccount() throws Exception {
+    when(vsumService.findMetaModelEcoreForService(7L, 3L)).thenReturn("<a/>");
+
+    mockMvc
+        .perform(get(INTERNAL_ECORE_URL).with(serviceAccount()))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data.ecore").value("<a/>"));
+  }
+
+  @Test
+  void readEcore_isForbidden_forUserTokens() throws Exception {
+    mockMvc.perform(get(INTERNAL_ECORE_URL).with(user())).andExpect(status().isForbidden());
+
+    verifyNoInteractions(vsumService);
+  }
+
+  @Test
+  void readEcore_answersNotFound_whenTheProjectOrMetaModelIsMissing() throws Exception {
+    when(vsumService.findMetaModelEcoreForService(7L, 3L))
+        .thenThrow(new NotFoundException(VSUM_ID_NOT_FOUND_ERROR));
+
+    mockMvc
+        .perform(get(INTERNAL_ECORE_URL).with(serviceAccount()))
+        .andExpect(status().isNotFound());
+  }
+
+  @Test
   void publishStatus_returnsTheStatusOfAnyProject_toTheServiceAccount() throws Exception {
     when(vsumVersionService.findPublishStatusForService(7L))
         .thenReturn(new VsumPublishStatusResponse(true, "Jane Doe", 3));

@@ -39,6 +39,7 @@ public class CollaborationServiceApiHandler {
   public static final String CHECK_ACCESS_URL = "/internal/projects/{id}/check-access";
   public static final String CHECK_USER_ACCESS_URL = "/internal/users/{id}/check-access";
   public static final String PUBLISH_STATUS_URL = "/internal/projects/{id}/publish-status";
+  public static final String RULE_SETS_URL = "/internal/projects/{id}/rule-sets";
   public static final int CONNECT_TIMEOUT_IN_MILLIS = 2_000;
   public static final int RESPONSE_TIMEOUT_IN_SECONDS = 3;
 
@@ -214,6 +215,23 @@ public class CollaborationServiceApiHandler {
    */
   public void notifyPublishStatusChanged(Long vsumId) {
     send(PUBLISH_STATUS_URL, vsumId);
+  }
+
+  /**
+   * Tells the collaboration server that a constraint rule set of the given VSUM was created,
+   * updated or deleted. The collaboration server then tells the users who have the project open,
+   * and they load the rule sets again. Does nothing if the integration is disabled.
+   *
+   * <p>Failures are retried like those of {@link #requestReload(Long)}. Blocks until the
+   * collaboration server accepted the request or all attempts failed.
+   *
+   * @param vsumId the id of the VSUM whose rule sets changed
+   * @throws org.springframework.web.reactive.function.client.WebClientException if the
+   *     collaboration server cannot be reached or answers with an error, also after the retries
+   * @throws RuntimeException if no access token can be fetched from Keycloak
+   */
+  public void notifyRuleSetsChanged(Long vsumId) {
+    send(RULE_SETS_URL, vsumId);
   }
 
   private void send(String uri, Long id) {

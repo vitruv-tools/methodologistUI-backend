@@ -1183,6 +1183,52 @@ class VsumServiceTest {
   }
 
   @Test
+  void findMetaModelEcoreForService_returnsTheCopysEcore_withoutMembershipCheckOrChanges() {
+    MetaModel projectMetaModel = givenServiceMetaModel();
+    FileStorage ecoreFile = new FileStorage();
+    ecoreFile.setData("<ecore:EPackage name=\"café\"/>".getBytes(StandardCharsets.UTF_8));
+    projectMetaModel.setEcoreFile(ecoreFile);
+
+    assertThat(service.findMetaModelEcoreForService(1L, 10L))
+        .isEqualTo("<ecore:EPackage name=\"café\"/>");
+    verifyNoInteractions(vsumUserRepository);
+    verifyNoInteractions(metaModelService);
+    verifyNoInteractions(applicationEventPublisher);
+    verifyNoInteractions(vsumValidationService);
+  }
+
+  @Test
+  void findMetaModelEcoreForService_returnsEmpty_whenTheCopyHasNoEcore() {
+    MetaModel projectMetaModel = givenServiceMetaModel();
+
+    assertThat(service.findMetaModelEcoreForService(1L, 10L)).isEmpty();
+
+    projectMetaModel.setEcoreFile(new FileStorage());
+    assertThat(service.findMetaModelEcoreForService(1L, 10L)).isEmpty();
+  }
+
+  @Test
+  void findMetaModelEcoreForService_throwsNotFound_whenTheVsumIsMissingOrRemoved() {
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.findMetaModelEcoreForService(1L, 10L))
+        .isInstanceOf(NotFoundException.class)
+        .hasMessageContaining(VSUM_ID_NOT_FOUND_ERROR);
+    verifyNoInteractions(vsumMetaModelRepository);
+  }
+
+  @Test
+  void findMetaModelEcoreForService_throwsNotFound_whenTheMetaModelIsNotInTheVsum() {
+    Vsum vsum = new Vsum();
+    when(vsumRepository.findByIdAndRemovedAtIsNull(1L)).thenReturn(Optional.of(vsum));
+    when(vsumMetaModelRepository.findByVsumAndMetaModel_Source_Id(vsum, 10L))
+        .thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.findMetaModelEcoreForService(1L, 10L))
+        .isInstanceOf(NotFoundException.class);
+  }
+
+  @Test
   void updateMetaModelEcoreForService_savesWithoutMembershipCheckGenModelOrEvent() {
     MetaModel projectMetaModel = givenServiceMetaModel();
     byte[] content = "<edited/>".getBytes(StandardCharsets.UTF_8);
