@@ -111,6 +111,21 @@ public interface VsumMetaModelRepository extends CrudRepository<VsumMetaModel, L
   List<VsumMetaModel> findAllWithEcoreFileByVsum_Id(Long vsumId);
 
   /**
+   * Finds the library IDs of the meta models of a VSUM: the source of each copy, or the meta model
+   * itself if it is no copy. Removed links are left out.
+   *
+   * @param vsumId the ID of the VSUM
+   * @return the library IDs of the VSUM's meta models
+   */
+  @Query(
+      """
+      SELECT COALESCE(s.id, m.id) FROM VsumMetaModel vm
+      JOIN vm.metaModel m LEFT JOIN m.source s
+      WHERE vm.vsum.id = :vsumId
+      """)
+  Set<Long> findSourceIdsByVsumId(@Param("vsumId") Long vsumId);
+
+  /**
    * Finds the links of a VSUM whose meta model was removed. They are hidden from all other queries
    * (see {@link VsumMetaModel}), so this query is native.
    *

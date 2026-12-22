@@ -4,6 +4,10 @@ import static tools.vitruv.methodologist.messages.Error.METAMODEL_IDS_NOT_FOUND_
 import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCESS;
 import static tools.vitruv.methodologist.messages.Error.VSUM_ID_NOT_FOUND_ERROR;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Comparator;
@@ -34,6 +38,7 @@ import tools.vitruv.methodologist.log.AuditLog;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
 import tools.vitruv.methodologist.vsum.VsumRole;
+import tools.vitruv.methodologist.vsum.controller.dto.request.VsumMetaModelGroupsPutRequest.MetaModelGroup;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPutRequest;
@@ -78,6 +83,8 @@ import tools.vitruv.methodologist.vsum.utilitymethod.EcoreWellFormedness;
 @RequiredArgsConstructor
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 public class VsumService {
+  /** Key of the VSUM layout under which the canvas keeps its meta-model groups. */
+  public static final String LAYOUT_META_MODEL_GROUPS = "metaModelGroups";
 
   /**
    * Orders roles from the most to the least privileged: owner, member, viewer. The database does
@@ -244,6 +251,50 @@ public class VsumService {
     vsumMetaModelRepository.save(vsumMetaModel);
     requestValidationAfterCommit(vsumId);
     applicationEventPublisher.publishEvent(new VsumChangedByUserEvent(vsumId));
+  }
+
+  /**
+   * Replaces the meta-model groups of a VSUM's canvas, stored in its layout under {@value
+   * #LAYOUT_META_MODEL_GROUPS}. The other layout keys are kept. Grouping only changes how the
+   * canvas shows the project, so no history entry is created and no validation is requested. If the
+   * groups change, a {@link VsumChangedByUserEvent} is published, so the collaboration server
+   * shares them.
+   *
+   * @param callerId the ID of the VSUM member requesting the change
+   * @param vsumId the VSUM whose groups are replaced
+   * @param groups all groups of the canvas
+   * @throws NotFoundException if the VSUM membership does not exist
+   * @throws AccessDeniedException if the caller is a VSUM viewer
+   */
+  @Transactional
+  public void updateMetaModelGroups(Long callerId, Long vsumId, List<MetaModelGroup> groups) {
+    Vsum vsum = findEditingVsumUser(callerId, vsumId).getVsum();
+    ArrayNode groupsNode = toJson(groups);
+    JsonNode stored = vsum.getLayout();
+    if (stored != null && groupsNode.equals(stored.get(LAYOUT_META_MODEL_GROUPS))) {
+      return;
+    }
+
+    ObjectNode layout =
+        stored instanceof ObjectNode storedObject
+            ? storedObject.deepCopy()
+            : JsonNodeFactory.instance.objectNode();
+    layout.set(LAYOUT_META_MODEL_GROUPS, groupsNode);
+    vsum.setLayout(layout);
+    vsumRepository.save(vsum);
+    applicationEventPublisher.publishEvent(new VsumChangedByUserEvent(vsumId));
+  }
+
+  private static ArrayNode toJson(List<MetaModelGroup> groups) {
+    ArrayNode array = JsonNodeFactory.instance.arrayNode();
+    for (MetaModelGroup group : groups) {
+      ObjectNode node = array.addObject();
+      node.put("id", group.id());
+      node.put("primaryKey", group.primaryKey());
+      group.memberKeys().forEach(node.putArray("memberKeys")::add);
+      node.put("collapsed", group.collapsed());
+    }
+    return array;
   }
 
   /**
