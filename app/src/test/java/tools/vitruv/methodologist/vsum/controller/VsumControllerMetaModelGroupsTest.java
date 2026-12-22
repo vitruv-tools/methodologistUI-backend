@@ -58,7 +58,9 @@ class VsumControllerMetaModelGroupsTest {
   void updateMetaModelGroups_passesTheGroupsOfTheCallerToTheService() throws Exception {
     String body =
         """
-        {"metaModelGroups":[{"id":"g1","primaryKey":"mm:1","memberKeys":["mm:1","mm:2"],"collapsed":true}]}
+        {"metaModelGroups":[
+          {"id":"g1","primaryKey":"mm:1","memberKeys":["mm:1","mm:2"],"collapsed":true}
+        ]}
         """;
 
     mockMvc.perform(request(body).with(user())).andExpect(status().isOk());

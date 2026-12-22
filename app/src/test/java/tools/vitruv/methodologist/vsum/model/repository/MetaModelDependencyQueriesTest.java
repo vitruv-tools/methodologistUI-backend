@@ -85,14 +85,14 @@ class MetaModelDependencyQueriesTest {
     removedUser.setRemovedAt(Instant.now());
 
     MetaModel libraryA = metaModel(owner, "a", null);
-    MetaModel libraryB = metaModel(owner, "b", null);
+    final MetaModel libraryB = metaModel(owner, "b", null);
     MetaModel libraryC = metaModel(owner, "c", null);
     MetaModel removed = metaModel(owner, "removed", null);
     removed.setRemovedAt(Instant.now());
     metaModel(removedUser, "of-removed-user", null);
 
     MetaModel copyOfA = metaModel(owner, "a", libraryA);
-    MetaModel copyOfC = metaModel(owner, "c", libraryC);
+    final MetaModel copyOfC = metaModel(owner, "c", libraryC);
 
     Vsum vsum = Vsum.builder().name("vsum").user(owner).build();
     entityManager.persist(vsum);

@@ -59,7 +59,7 @@ class MetaModelDependencyServiceTest {
 
   @BeforeEach
   void setUp() {
-    MetaModelRepository metaModelRepository = mock(MetaModelRepository.class);
+    final MetaModelRepository metaModelRepository = mock(MetaModelRepository.class);
     vsumRepository = mock(VsumRepository.class);
     vsumMetaModelRepository = mock(VsumMetaModelRepository.class);
     fileStorageRepository = mock(FileStorageRepository.class);

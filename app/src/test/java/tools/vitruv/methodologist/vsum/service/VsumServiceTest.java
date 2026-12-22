@@ -310,8 +310,9 @@ class VsumServiceTest {
   void updateMetaModelGroups_deniesViewers() {
     Vsum vsum = new Vsum();
     givenVsumMember(CALLER_ID, vsum, VsumRole.VIEWER);
+    List<MetaModelGroup> groups = List.of(GROUP);
 
-    assertThatThrownBy(() -> service.updateMetaModelGroups(CALLER_ID, 1L, List.of(GROUP)))
+    assertThatThrownBy(() -> service.updateMetaModelGroups(CALLER_ID, 1L, groups))
         .isInstanceOf(AccessDeniedException.class);
 
     assertThat(vsum.getLayout()).isNull();

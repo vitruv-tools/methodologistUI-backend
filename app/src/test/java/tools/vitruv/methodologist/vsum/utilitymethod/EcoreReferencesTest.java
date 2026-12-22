@@ -10,6 +10,11 @@ import tools.vitruv.methodologist.exception.InvalidEcoreException;
 
 class EcoreReferencesTest {
 
+  private static final String IDENTIFIER_ECORE =
+      "../../org.palladiosimulator.pcm/model/identifier.ecore";
+  private static final String STOEX_ECORE =
+      "platform:/plugin/de.uka.ipd.sdq.stoex/model/stoex.ecore";
+
   private static final String HEADER = """
       <?xml version="1.0" encoding="UTF-8"?>
       """;
@@ -24,9 +29,9 @@ class EcoreReferencesTest {
                 xmlns:ecore="http://www.eclipse.org/emf/2002/Ecore" name="repository"
                 nsURI="http://palladiosimulator.org/PalladioComponentModel/5.2" nsPrefix="pcm">
               <eClassifiers xsi:type="ecore:EClass" name="Component"
-                  eSuperTypes="#//Local ../../org.palladiosimulator.pcm/model/identifier.ecore#//Identifier">
+                  eSuperTypes="#//Local %s#//Identifier">
                 <eStructuralFeatures xsi:type="ecore:EReference" name="spec"
-                    eType="ecore:EClass platform:/plugin/de.uka.ipd.sdq.stoex/model/stoex.ecore#//Expression"/>
+                    eType="ecore:EClass %s#//Expression"/>
                 <eStructuralFeatures xsi:type="ecore:EAttribute" name="name"
                     eType="ecore:EDataType http://www.eclipse.org/emf/2002/Ecore#//EString"/>
                 <eStructuralFeatures xsi:type="ecore:EReference" name="unit">
@@ -43,7 +48,8 @@ class EcoreReferencesTest {
               </eClassifiers>
               <eClassifiers xsi:type="ecore:EClass" name="Local"/>
             </ecore:EPackage>
-            """;
+            """
+                .formatted(IDENTIFIER_ECORE, STOEX_ECORE);
 
     EcoreReferences references = EcoreReferences.read(ecore.getBytes(StandardCharsets.UTF_8));
 
@@ -51,13 +57,12 @@ class EcoreReferencesTest {
         .containsExactly("http://palladiosimulator.org/PalladioComponentModel/5.2");
     assertThat(references.topLevelNames()).containsExactly("Component", "Local");
     assertThat(references.externalLocations())
-        .containsEntry(
-            "../../org.palladiosimulator.pcm/model/identifier.ecore", Set.of("Identifier"))
+        .containsEntry(IDENTIFIER_ECORE, Set.of("Identifier"))
         .containsEntry("probfunction.ecore", Set.of("ProbabilityFunction"));
     assertThat(references.externalLocations().keySet())
         .containsExactly(
-            "../../org.palladiosimulator.pcm/model/identifier.ecore",
-            "platform:/plugin/de.uka.ipd.sdq.stoex/model/stoex.ecore",
+            IDENTIFIER_ECORE,
+            STOEX_ECORE,
             "http://sdq.ipd.uka.de/Units/1.0",
             "probfunction.ecore",
             "../random.ecore");
