@@ -131,21 +131,18 @@ class ScenarioDtoTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", "Person", "#Person", "http://persons/1.0#", "http://a b#Person"})
-  void rejectsAMalformedClassId(String eClass) {
-    ScenarioStep step = new ScenarioStep(PERSONS, eClass, null, ChangeKind.CREATED);
-
-    assertThat(invalidPaths(requestWith(step))).containsExactly("steps[0].eClass");
-  }
-
-  @ParameterizedTest
   @ValueSource(
       strings = {
+        "",
+        "Person",
+        "#Person",
+        "http://persons/1.0#",
+        "http://a b#Person",
         "http://persons/1.0#Person.name",
         "http://persons/1.0#Person#Male",
         "http://persons/1.0#1Person"
       })
-  void rejectsAClassIdThatIsNoClass(String eClass) {
+  void rejectsAMalformedClassId(String eClass) {
     ScenarioStep step = new ScenarioStep(PERSONS, eClass, null, ChangeKind.CREATED);
 
     assertThat(invalidPaths(requestWith(step))).containsExactly("steps[0].eClass");
