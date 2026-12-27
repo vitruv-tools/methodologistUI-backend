@@ -5,15 +5,18 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCESS;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -22,6 +25,7 @@ import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
+import tools.vitruv.methodologist.vsum.VsumRepresentation;
 import tools.vitruv.methodologist.vsum.VsumRole;
 import tools.vitruv.methodologist.vsum.controller.dto.request.ScenarioPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.ScenarioPutRequest;
@@ -59,6 +63,7 @@ class VsumScenarioServiceTest {
   @Mock VsumRepository vsumRepository;
   @Mock UserRepository userRepository;
   @Mock VsumUserRepository vsumUserRepository;
+  @Captor ArgumentCaptor<Iterable<VsumScenario>> savedScenarios;
 
   private User user;
   private Vsum vsum;
@@ -263,6 +268,59 @@ class VsumScenarioServiceTest {
     VsumUser member = VsumUser.builder().vsum(vsum).user(user).role(role).build();
     when(vsumUserRepository.findByVsumAndUser_IdAndUser_RemovedAtIsNull(vsum, CALLER_ID))
         .thenReturn(Optional.of(member));
+  }
+
+  // ── restore ──────────────────────────────────────────────────────────────
+
+  @Test
+  void restore_keepsTheCurrentScenarios_whenTheSnapshotHasNoScenarioData() {
+    service.restore(vsum, null);
+
+    verifyNoInteractions(scenarioRepository);
+  }
+
+  @Test
+  void restore_givesEveryScenarioItsOwnCopyOfTheSteps() {
+    List<ScenarioStep> snapshotSteps = new ArrayList<>(List.of(DELETE_PERSON, CREATE_REGISTER));
+    VsumRepresentation.Scenario snapshot =
+        VsumRepresentation.Scenario.builder()
+            .id(SCENARIO_ID)
+            .name("Restored")
+            .steps(snapshotSteps)
+            .build();
+    when(scenarioRepository.findByVsumIdOrderByIdAsc(VSUM_ID)).thenReturn(List.of(scenario));
+
+    service.restore(vsum, List.of(snapshot));
+
+    verify(scenarioRepository).saveAll(savedScenarios.capture());
+    assertThat(savedScenarios.getValue()).containsExactly(scenario);
+    assertThat(scenario.getName()).isEqualTo("Restored");
+    assertThat(scenario.getSteps())
+        .containsExactly(DELETE_PERSON, CREATE_REGISTER)
+        .isNotSameAs(snapshotSteps);
+    snapshotSteps.clear();
+    assertThat(scenario.getSteps()).containsExactly(DELETE_PERSON, CREATE_REGISTER);
+  }
+
+  @Test
+  void restore_createsAScenarioOfTheVsumAgain_whenItsIdIsNotAmongTheVsumsScenarios() {
+    VsumRepresentation.Scenario snapshot =
+        VsumRepresentation.Scenario.builder().id(999L).name("Gone").steps(null).build();
+    when(scenarioRepository.findByVsumIdOrderByIdAsc(VSUM_ID)).thenReturn(List.of());
+
+    service.restore(vsum, List.of(snapshot));
+
+    verify(scenarioRepository).saveAll(savedScenarios.capture());
+    assertThat(savedScenarios.getValue())
+        .singleElement()
+        .satisfies(
+            created -> {
+              assertThat(created.getId()).isNull();
+              assertThat(created.getVsum()).isSameAs(vsum);
+              assertThat(created.getName()).isEqualTo("Gone");
+              assertThat(created.getSteps()).isEmpty();
+            });
+    verify(scenarioRepository, never()).findById(any());
   }
 
   private void stubSaveReturnsArgument() {

@@ -10,6 +10,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import tools.vitruv.methodologist.vsum.model.ScenarioStep;
 
 /**
  * Serializable DTO representing a VSUM configuration: meta models, their relations, and users.
@@ -30,6 +31,14 @@ public class VsumRepresentation implements Serializable {
   private Set<MetaModelRelation> metaModelsRealation;
   private Set<Long> vsumUsers;
   private Set<View> views;
+
+  /**
+   * The change scenarios of the VSUM, oldest first. {@code null} in snapshots taken before
+   * scenarios were stored, and in the manifest of a {@code VsumVersion}, whose scenarios are in its
+   * content; a revert to such a snapshot keeps the current scenarios. An empty list means the VSUM
+   * had none.
+   */
+  private List<Scenario> scenarios;
 
   /** Describes a relation between two meta models and its backing file. */
   @Getter
@@ -76,5 +85,18 @@ public class VsumRepresentation implements Serializable {
     private String description;
     private List<Long> metaModelIds;
     private Long fileStorageId;
+  }
+
+  /** Describes a change scenario: its name and its steps in order. */
+  @Getter
+  @Setter
+  @NoArgsConstructor
+  @AllArgsConstructor
+  @Builder
+  public static class Scenario implements Serializable {
+    @Serial private static final long serialVersionUID = 1L;
+    private Long id;
+    private String name;
+    private List<ScenarioStep> steps;
   }
 }

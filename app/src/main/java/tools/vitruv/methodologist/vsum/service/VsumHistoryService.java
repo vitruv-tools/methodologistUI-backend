@@ -36,6 +36,7 @@ import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumHistory;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.repository.VsumHistoryRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumScenarioRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 
 /**
@@ -44,9 +45,9 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
  * <p>Builds a {@link VsumHistory} from a domain {@link Vsum} via {@link VsumHistoryMapper} and
  * stores it using {@link VsumHistoryRepository}. A snapshot holds the VSUM's meta models (by model
  * library ID, with their names in the VSUM), meta-model relations with their fine-granular
- * mappings, and views, from before a change, and reverting to it restores them. It holds neither
- * the layout nor the Ecore content of the VSUM's meta model copies, so a revert keeps both, and a
- * meta model it adds back is cloned from the model library again.
+ * mappings, views, and change scenarios, from before a change, and reverting to it restores them.
+ * It holds neither the layout nor the Ecore content of the VSUM's meta model copies, so a revert
+ * keeps both, and a meta model it adds back is cloned from the model library again.
  */
 @Service
 @Slf4j
@@ -60,6 +61,8 @@ public class VsumHistoryService {
   private final VsumSyncService vsumSyncService;
   private final LowCodeReactionRequestMapper lowCodeReactionRequestMapper;
   private final ApplicationEventPublisher applicationEventPublisher;
+  private final VsumScenarioRepository vsumScenarioRepository;
+  private final VsumScenarioService vsumScenarioService;
 
   private final Clock clock;
 
@@ -73,6 +76,8 @@ public class VsumHistoryService {
    *     of the collaboration server, before the next writeback takes another one, see {@link
    *     #createBeforeCollaborationWriteback(Vsum)}
    * @param applicationEventPublisher publishes a {@link VsumChangedByUserEvent} after a revert
+   * @param vsumScenarioRepository reads the scenarios a snapshot holds
+   * @param vsumScenarioService restores the scenarios of a snapshot on revert
    */
   @Autowired
   public VsumHistoryService(
@@ -84,7 +89,9 @@ public class VsumHistoryService {
       VsumUserRepository vsumUserRepository,
       @Lazy VsumSyncService vsumSyncService,
       LowCodeReactionRequestMapper lowCodeReactionRequestMapper,
-      ApplicationEventPublisher applicationEventPublisher) {
+      ApplicationEventPublisher applicationEventPublisher,
+      VsumScenarioRepository vsumScenarioRepository,
+      VsumScenarioService vsumScenarioService) {
     this(
         vsumHistoryRepository,
         vsumHistoryMapper,
@@ -95,6 +102,8 @@ public class VsumHistoryService {
         vsumSyncService,
         lowCodeReactionRequestMapper,
         applicationEventPublisher,
+        vsumScenarioRepository,
+        vsumScenarioService,
         Clock.systemUTC());
   }
 
@@ -112,6 +121,8 @@ public class VsumHistoryService {
       VsumSyncService vsumSyncService,
       LowCodeReactionRequestMapper lowCodeReactionRequestMapper,
       ApplicationEventPublisher applicationEventPublisher,
+      VsumScenarioRepository vsumScenarioRepository,
+      VsumScenarioService vsumScenarioService,
       Clock clock) {
     this.vsumHistoryRepository = vsumHistoryRepository;
     this.vsumHistoryMapper = vsumHistoryMapper;
@@ -122,6 +133,8 @@ public class VsumHistoryService {
     this.vsumSyncService = vsumSyncService;
     this.lowCodeReactionRequestMapper = lowCodeReactionRequestMapper;
     this.applicationEventPublisher = applicationEventPublisher;
+    this.vsumScenarioRepository = vsumScenarioRepository;
+    this.vsumScenarioService = vsumScenarioService;
     this.clock = clock;
   }
 
@@ -190,7 +203,9 @@ public class VsumHistoryService {
         VsumHistory.builder()
             .creator(creator)
             .vsum(vsum)
-            .representation(vsumHistoryMapper.toVsumRepresentation(vsum))
+            .representation(
+                vsumHistoryMapper.toVsumRepresentation(
+                    vsum, vsumScenarioRepository.findByVsumIdOrderByIdAsc(vsum.getId())))
             .collaborationWriteback(collaborationWriteback)
             .createdAt(clock.instant())
             .build();
@@ -238,6 +253,8 @@ public class VsumHistoryService {
    *       state reverted to stays in the history.
    *   <li>Applies the recorded sync changes to the VSUM using {@link
    *       VsumSyncService#applySyncChanges}.
+   *   <li>Restores the recorded change scenarios using {@link VsumScenarioService#restore}, in the
+   *       same transaction; a snapshot without scenario data keeps the current scenarios.
    *   <li>Publishes a {@link VsumChangedByUserEvent}, so the collaboration server reloads the VSUM
    *       once the revert is committed.
    * </ol>
@@ -276,6 +293,7 @@ public class VsumHistoryService {
     VsumSyncChangesPutRequest vsumSyncChangesPutRequest =
         toSyncRequest(history.getRepresentation());
     vsumSyncService.applySyncChanges(vsum, user, vsumSyncChangesPutRequest, false);
+    vsumScenarioService.restore(vsum, history.getRepresentation().getScenarios());
     applicationEventPublisher.publishEvent(new VsumChangedByUserEvent(vsum.getId()));
   }
 

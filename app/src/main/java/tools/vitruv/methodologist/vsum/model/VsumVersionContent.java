@@ -16,8 +16,11 @@ import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResp
  * @param project the project as {@code GET /api/v1/vsums/{id}/details} returned it, without role
  *     and user ID
  * @param ruleSets the project's constraint rule sets
+ * @param scenarios the project's change scenarios, oldest first; {@code null} for versions
+ *     published before scenarios were stored
  */
-public record VsumVersionContent(VsumMetaModelResponse project, List<RuleSet> ruleSets) {
+public record VsumVersionContent(
+    VsumMetaModelResponse project, List<RuleSet> ruleSets, List<Scenario> scenarios) {
 
   /**
    * Converts this content into the JSON that is stored.
@@ -65,4 +68,17 @@ public record VsumVersionContent(VsumMetaModelResponse project, List<RuleSet> ru
       Long oclFileId,
       Instant createdAt,
       Instant updatedAt) {}
+
+  /**
+   * A change scenario of the published project. Scenarios are not build inputs, so they do not
+   * affect the version's fingerprint.
+   *
+   * @param id the scenario's id in the working copy
+   * @param name the scenario's name
+   * @param steps the scenario's steps in order
+   * @param createdAt when the scenario was created
+   * @param updatedAt when the scenario was last changed
+   */
+  public record Scenario(
+      Long id, String name, List<ScenarioStep> steps, Instant createdAt, Instant updatedAt) {}
 }

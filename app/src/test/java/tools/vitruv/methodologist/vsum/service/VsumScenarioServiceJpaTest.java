@@ -1,6 +1,7 @@
 package tools.vitruv.methodologist.vsum.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.when;
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.vitruv.methodologist.user.RoleType;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
+import tools.vitruv.methodologist.vsum.VsumRepresentation;
 import tools.vitruv.methodologist.vsum.VsumRole;
 import tools.vitruv.methodologist.vsum.controller.dto.request.ScenarioPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.ScenarioPutRequest;
@@ -46,7 +49,8 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 /**
  * Runs the scenario service on a real {@link VsumScenarioRepository} in an in-memory H2 database,
  * to check that a response shows the timestamps that are stored, which Hibernate only sets when it
- * writes the row. Access is granted by mocked repositories.
+ * writes the row, and that a restore from a history snapshot only changes the scenarios of its own
+ * VSUM. Access is granted by mocked repositories.
  */
 @SpringBootTest(
     classes = VsumScenarioServiceJpaTest.JpaTestApplication.class,
@@ -63,6 +67,8 @@ class VsumScenarioServiceJpaTest {
   private static final Instant LONG_AGO = Instant.parse("2020-01-01T00:00:00Z");
   private static final ScenarioStep STEP =
       new ScenarioStep("http://persons/1.0", "http://persons/1.0#Person", null, ChangeKind.CREATED);
+  private static final ScenarioStep DELETE =
+      new ScenarioStep("http://persons/1.0", "http://persons/1.0#Person", null, ChangeKind.DELETED);
 
   @Autowired private VsumScenarioRepository scenarioRepository;
   @Autowired private EntityManager entityManager;
@@ -124,6 +130,105 @@ class VsumScenarioServiceJpaTest {
     assertThat(updated.updatedAt()).isCloseTo(stored.getUpdatedAt(), within(1, ChronoUnit.MILLIS));
     assertThat(stored.getName()).isEqualTo("Renamed");
     assertThat(stored.getSteps()).containsExactly(STEP);
+  }
+
+  @Test
+  void restore_makesTheVsumsScenariosEqualToTheSnapshot_andLeavesOtherVsumsAlone() {
+    Vsum vsum = transaction.execute(status -> persistVsum("restore"));
+    Vsum other = transaction.execute(status -> persistVsum("restore-other"));
+    Long edited = persistScenario(vsum, "Edited", List.of(STEP));
+    Long newer = persistScenario(vsum, "Newer", List.of(STEP));
+    Long foreign = persistScenario(other, "Foreign", List.of(STEP));
+    Long deleted = persistScenario(vsum, "Deleted", List.of(DELETE));
+    transaction.executeWithoutResult(status -> scenarioRepository.deleteById(deleted));
+    List<VsumRepresentation.Scenario> snapshot =
+        List.of(
+            snapshotScenario(edited, "Original", List.of(DELETE, STEP)),
+            snapshotScenario(deleted, "Deleted", List.of(DELETE)),
+            snapshotScenario(foreign, "Not foreign", List.of(STEP, DELETE)));
+
+    transaction.executeWithoutResult(status -> service.restore(vsum, snapshot));
+
+    List<VsumScenario> restored = scenariosOf(vsum);
+    assertThat(restored)
+        .extracting(VsumScenario::getName, VsumScenario::getSteps)
+        .containsExactly(
+            tuple("Original", List.of(DELETE, STEP)),
+            tuple("Deleted", List.of(DELETE)),
+            tuple("Not foreign", List.of(STEP, DELETE)));
+    assertThat(restored.get(0).getId()).isEqualTo(edited);
+    assertThat(restored).extracting(VsumScenario::getId).doesNotContain(newer, foreign, deleted);
+    assertThat(scenariosOf(other))
+        .singleElement()
+        .satisfies(
+            untouched -> {
+              assertThat(untouched.getId()).isEqualTo(foreign);
+              assertThat(untouched.getName()).isEqualTo("Foreign");
+              assertThat(untouched.getSteps()).containsExactly(STEP);
+            });
+  }
+
+  @Test
+  void restore_removesAllScenariosOfTheVsum_whenTheSnapshotHadNone() {
+    Vsum vsum = transaction.execute(status -> persistVsum("restore-empty"));
+    Vsum other = transaction.execute(status -> persistVsum("restore-empty-other"));
+    persistScenario(vsum, "First", List.of(STEP));
+    persistScenario(vsum, "Second", List.of());
+    Long foreign = persistScenario(other, "Foreign", List.of(STEP));
+
+    transaction.executeWithoutResult(status -> service.restore(vsum, List.of()));
+
+    assertThat(scenariosOf(vsum)).isEmpty();
+    assertThat(scenariosOf(other)).extracting(VsumScenario::getId).containsExactly(foreign);
+  }
+
+  @Test
+  void restore_keepsTheScenarios_whenTheSnapshotHasNoScenarioData() {
+    Vsum vsum = transaction.execute(status -> persistVsum("restore-null"));
+    Long scenario = persistScenario(vsum, "Kept", List.of(STEP));
+
+    transaction.executeWithoutResult(status -> service.restore(vsum, null));
+
+    assertThat(scenariosOf(vsum))
+        .extracting(VsumScenario::getId, VsumScenario::getName)
+        .containsExactly(tuple(scenario, "Kept"));
+  }
+
+  private Vsum persistVsum(String key) {
+    User user =
+        User.builder()
+            .email(key + "@example.com")
+            .roleType(RoleType.USER)
+            .username(key)
+            .firstName("X")
+            .lastName("Y")
+            .build();
+    entityManager.persist(user);
+    Vsum vsum = Vsum.builder().name(key).user(user).build();
+    entityManager.persist(vsum);
+    return vsum;
+  }
+
+  private Long persistScenario(Vsum vsum, String name, List<ScenarioStep> steps) {
+    return transaction.execute(
+        status ->
+            scenarioRepository
+                .save(
+                    VsumScenario.builder()
+                        .vsum(vsum)
+                        .name(name)
+                        .steps(new ArrayList<>(steps))
+                        .build())
+                .getId());
+  }
+
+  private static VsumRepresentation.Scenario snapshotScenario(
+      Long id, String name, List<ScenarioStep> steps) {
+    return VsumRepresentation.Scenario.builder().id(id).name(name).steps(steps).build();
+  }
+
+  private List<VsumScenario> scenariosOf(Vsum vsum) {
+    return transaction.execute(status -> scenarioRepository.findByVsumIdOrderByIdAsc(vsum.getId()));
   }
 
   private Vsum persistVsumWithMember() {

@@ -1,6 +1,7 @@
 package tools.vitruv.methodologist.vsum.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -10,6 +11,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,10 +38,15 @@ import tools.vitruv.methodologist.vsum.VsumRepresentation;
 import tools.vitruv.methodologist.vsum.VsumRole;
 import tools.vitruv.methodologist.vsum.mapper.LowCodeReactionRequestMapper;
 import tools.vitruv.methodologist.vsum.mapper.VsumHistoryMapperImpl;
+import tools.vitruv.methodologist.vsum.model.ChangeKind;
+import tools.vitruv.methodologist.vsum.model.ScenarioStep;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumHistory;
+import tools.vitruv.methodologist.vsum.model.VsumScenario;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.repository.VsumHistoryRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumScenarioRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 
 /**
@@ -50,6 +58,9 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
  * the oldest, so ordering by id instead of by creation time fails them. The service dates its
  * snapshots by the test's clock, which only the test moves; the snapshots the test stores itself
  * get an explicit creation time.
+ *
+ * <p>Reverts run on a real scenario repository, to check that the change scenarios of a snapshot
+ * are restored and that the snapshot taken before a revert holds the current ones.
  */
 @SpringBootTest(
     classes = VsumHistoryJpaTest.JpaTestApplication.class,
@@ -70,7 +81,19 @@ class VsumHistoryJpaTest {
   private static final Instant NOW = Instant.parse("2026-06-01T12:00:00Z");
   private static final long LIMIT = 2;
 
+  private static final ScenarioStep CREATE =
+      new ScenarioStep("http://persons/1.0", "http://persons/1.0#Person", null, ChangeKind.CREATED);
+  private static final ScenarioStep DELETE =
+      new ScenarioStep("http://persons/1.0", "http://persons/1.0#Person", null, ChangeKind.DELETED);
+  private static final ScenarioStep RENAME =
+      new ScenarioStep(
+          "http://persons/1.0",
+          "http://persons/1.0#Person",
+          "http://persons/1.0#Person.name",
+          ChangeKind.ATTRIBUTE_REPLACED);
+
   @Autowired private VsumHistoryRepository vsumHistoryRepository;
+  @Autowired private VsumScenarioRepository vsumScenarioRepository;
   @Autowired private EntityManager entityManager;
   @Autowired private PlatformTransactionManager transactionManager;
 
@@ -94,6 +117,12 @@ class VsumHistoryJpaTest {
             mock(VsumSyncService.class),
             mock(LowCodeReactionRequestMapper.class),
             mock(ApplicationEventPublisher.class),
+            vsumScenarioRepository,
+            new VsumScenarioService(
+                vsumScenarioRepository,
+                mock(VsumRepository.class),
+                userRepository,
+                vsumUserRepository),
             clock);
     transaction = new TransactionTemplate(transactionManager);
     // V6 creates created_at without a time zone; Hibernate would create it with one.
@@ -242,6 +271,125 @@ class VsumHistoryJpaTest {
     assertThat(ids).hasSize(3).contains(newest, target).doesNotContain(oldestOther);
   }
 
+  @Test
+  void revert_restoresTheScenariosOfTheSnapshot_andRevertingTheRevertBringsBackTheNewerOnes() {
+    Vsum vsum = transaction.execute(status -> owner("revert-scenarios"));
+    Vsum other = transaction.execute(status -> owner("revert-scenarios-other"));
+    allowRevert(vsum);
+    Long edited = scenario(vsum, "Register", List.of(CREATE, RENAME));
+    scenario(vsum, "Remove", List.of(DELETE));
+    Long foreign = scenario(other, "Foreign", List.of(CREATE));
+    Long before = transaction.execute(status -> service.create(vsum, vsum.getUser()).getId());
+
+    editScenario(edited, "Register renamed", List.of(RENAME));
+    transaction.executeWithoutResult(
+        status ->
+            vsumScenarioRepository.delete(
+                vsumScenarioRepository.findByVsumIdOrderByIdAsc(vsum.getId()).get(1)));
+    scenario(vsum, "Added", List.of(CREATE, DELETE));
+
+    transaction.executeWithoutResult(status -> service.revert(vsum.getUser().getId(), before));
+
+    assertThat(scenariosOf(vsum))
+        .extracting(VsumScenario::getName, VsumScenario::getSteps)
+        .containsExactly(
+            tuple("Register", List.of(CREATE, RENAME)), tuple("Remove", List.of(DELETE)));
+    assertThat(scenariosOf(vsum).get(0).getId()).isEqualTo(edited);
+
+    Long beforeRevert = Collections.max(ids(vsum));
+    transaction.executeWithoutResult(
+        status -> service.revert(vsum.getUser().getId(), beforeRevert));
+
+    assertThat(scenariosOf(vsum))
+        .extracting(VsumScenario::getName, VsumScenario::getSteps)
+        .containsExactly(
+            tuple("Register renamed", List.of(RENAME)), tuple("Added", List.of(CREATE, DELETE)));
+    assertThat(scenariosOf(other))
+        .extracting(VsumScenario::getId, VsumScenario::getName, VsumScenario::getSteps)
+        .containsExactly(tuple(foreign, "Foreign", List.of(CREATE)));
+  }
+
+  @Test
+  void revert_keepsTheScenarios_whenTheSnapshotWasTakenBeforeScenariosWereStored() {
+    Vsum vsum = transaction.execute(status -> owner("revert-old-snapshot"));
+    allowRevert(vsum);
+    Long target = snapshot(vsum, false, NOW.minus(Duration.ofHours(1)));
+    Long kept = scenario(vsum, "Kept", List.of(CREATE));
+
+    transaction.executeWithoutResult(status -> service.revert(vsum.getUser().getId(), target));
+
+    assertThat(scenariosOf(vsum))
+        .extracting(VsumScenario::getId, VsumScenario::getName)
+        .containsExactly(tuple(kept, "Kept"));
+  }
+
+  @Test
+  void revert_removesAllScenarios_whenTheSnapshotHadNone() {
+    Vsum vsum = transaction.execute(status -> owner("revert-no-scenarios"));
+    allowRevert(vsum);
+    Long target = transaction.execute(status -> service.create(vsum, vsum.getUser()).getId());
+    scenario(vsum, "First", List.of(CREATE));
+    scenario(vsum, "Second", List.of(DELETE));
+
+    transaction.executeWithoutResult(status -> service.revert(vsum.getUser().getId(), target));
+
+    assertThat(scenariosOf(vsum)).isEmpty();
+  }
+
+  @Test
+  void snapshot_keepsNoScenarioDataApartFromNoScenarios_inTheStoredJson() {
+    Vsum vsum = transaction.execute(status -> owner("snapshot-json"));
+    Long withoutData = snapshot(vsum, false, NOW.minus(Duration.ofHours(1)));
+    Long withNone = transaction.execute(status -> service.create(vsum, vsum.getUser()).getId());
+
+    assertThat(representationOf(withoutData).getScenarios()).isNull();
+    assertThat(representationOf(withNone).getScenarios()).isNotNull().isEmpty();
+  }
+
+  private void allowRevert(Vsum vsum) {
+    User user = vsum.getUser();
+    when(userRepository.findByIdAndRemovedAtIsNull(user.getId())).thenReturn(Optional.of(user));
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), user.getId()))
+        .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.OWNER).build()));
+  }
+
+  private Long scenario(Vsum vsum, String name, List<ScenarioStep> steps) {
+    return transaction.execute(
+        status ->
+            vsumScenarioRepository
+                .save(
+                    VsumScenario.builder()
+                        .vsum(vsum)
+                        .name(name)
+                        .steps(new ArrayList<>(steps))
+                        .build())
+                .getId());
+  }
+
+  private void editScenario(Long id, String name, List<ScenarioStep> steps) {
+    transaction.executeWithoutResult(
+        status -> {
+          VsumScenario scenario = vsumScenarioRepository.findById(id).orElseThrow();
+          scenario.setName(name);
+          scenario.setSteps(new ArrayList<>(steps));
+        });
+  }
+
+  private List<VsumScenario> scenariosOf(Vsum vsum) {
+    return transaction.execute(
+        status -> vsumScenarioRepository.findByVsumIdOrderByIdAsc(vsum.getId()));
+  }
+
+  /** Reads a snapshot's representation back from the database, not from the persistence context. */
+  private VsumRepresentation representationOf(Long historyId) {
+    return transaction.execute(
+        status -> {
+          entityManager.clear();
+          return vsumHistoryRepository.findById(historyId).orElseThrow().getRepresentation();
+        });
+  }
+
   private void writeback(Vsum vsum) {
     transaction.executeWithoutResult(status -> service.createBeforeCollaborationWriteback(vsum));
   }
@@ -335,7 +483,9 @@ class VsumHistoryJpaTest {
     }
   }
 
-  /** Minimal application with only the data source, JPA and the history repository. */
+  /**
+   * Minimal application with only the data source, JPA and the history and scenario repositories.
+   */
   @SpringBootConfiguration
   @ImportAutoConfiguration({
     DataSourceAutoConfiguration.class,
@@ -348,6 +498,6 @@ class VsumHistoryJpaTest {
       includeFilters =
           @ComponentScan.Filter(
               type = FilterType.ASSIGNABLE_TYPE,
-              classes = VsumHistoryRepository.class))
+              classes = {VsumHistoryRepository.class, VsumScenarioRepository.class}))
   static class JpaTestApplication {}
 }

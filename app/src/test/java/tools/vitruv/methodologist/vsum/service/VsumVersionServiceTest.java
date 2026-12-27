@@ -2,6 +2,7 @@ package tools.vitruv.methodologist.vsum.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -20,6 +21,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -60,15 +62,19 @@ import tools.vitruv.methodologist.vsum.controller.dto.response.VsumVersionRespon
 import tools.vitruv.methodologist.vsum.mapper.VsumBuildMapper;
 import tools.vitruv.methodologist.vsum.mapper.VsumHistoryMapper;
 import tools.vitruv.methodologist.vsum.mapper.VsumVersionMapper;
+import tools.vitruv.methodologist.vsum.model.ChangeKind;
 import tools.vitruv.methodologist.vsum.model.ConstraintRuleSet;
+import tools.vitruv.methodologist.vsum.model.ScenarioStep;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumBuild;
 import tools.vitruv.methodologist.vsum.model.VsumBuildStatus;
+import tools.vitruv.methodologist.vsum.model.VsumScenario;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.VsumVersion;
 import tools.vitruv.methodologist.vsum.model.VsumVersionContent;
 import tools.vitruv.methodologist.vsum.model.repository.ConstraintRuleSetRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumScenarioRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
 
@@ -82,6 +88,10 @@ class VsumVersionServiceTest {
   private static final long TIMEOUT_SECONDS = 960;
   private static final Long PENDING_BUILD_ID = 99L;
   private static final ObjectNode LAYOUT = JsonNodeFactory.instance.objectNode();
+  private static final ScenarioStep CREATE =
+      new ScenarioStep("http://a/1.0", "http://a/1.0#A", null, ChangeKind.CREATED);
+  private static final ScenarioStep DELETE =
+      new ScenarioStep("http://a/1.0", "http://a/1.0#A", null, ChangeKind.DELETED);
 
   /** Configured like the application's mapper, which ignores unknown properties. */
   private static final ObjectMapper MAPPER = Jackson2ObjectMapperBuilder.json().build();
@@ -100,6 +110,7 @@ class VsumVersionServiceTest {
   @Mock private PlatformTransactionManager transactionManager;
   @Mock private VsumService vsumService;
   @Mock private ConstraintRuleSetRepository constraintRuleSetRepository;
+  @Mock private VsumScenarioRepository vsumScenarioRepository;
   @Mock private ApplicationEventPublisher applicationEventPublisher;
   @Mock private CollaborationServiceApiHandler collaborationServiceApiHandler;
 
@@ -196,6 +207,7 @@ class VsumVersionServiceTest {
             Mappers.getMapper(VsumVersionMapper.class),
             vsumService,
             constraintRuleSetRepository,
+            vsumScenarioRepository,
             MAPPER,
             TIMEOUT_SECONDS,
             transactionManager,
@@ -339,6 +351,55 @@ class VsumVersionServiceTest {
     viewFile.getData()[0] = 'X';
 
     assertThat(copy.getData()).isEqualTo("view".getBytes(StandardCharsets.UTF_8));
+  }
+
+  @Test
+  void publish_storesTheScenariosInOrder_withoutChangingTheFingerprint() {
+    VsumScenario first = scenario(30L, "Register", DELETE, CREATE);
+    VsumScenario second = scenario(31L, "Remove", DELETE);
+    when(vsumScenarioRepository.findByVsumIdOrderByIdAsc(VSUM_ID))
+        .thenReturn(List.of(first, second));
+
+    VsumBuildResponse build = service.publish(CALLER_ID, VSUM_ID);
+
+    assertThat(build.getFingerprint()).isEqualTo(inputs.fingerprint());
+    assertThat(contentOf(savedVersion()).scenarios())
+        .extracting(
+            VsumVersionContent.Scenario::id,
+            VsumVersionContent.Scenario::name,
+            VsumVersionContent.Scenario::steps,
+            VsumVersionContent.Scenario::createdAt,
+            VsumVersionContent.Scenario::updatedAt)
+        .containsExactly(
+            tuple(30L, "Register", List.of(DELETE, CREATE), Instant.EPOCH, Instant.EPOCH),
+            tuple(31L, "Remove", List.of(DELETE), Instant.EPOCH, Instant.EPOCH));
+  }
+
+  @Test
+  void publish_storesNoScenarios_whenTheVsumHasNone() {
+    service.publish(CALLER_ID, VSUM_ID);
+
+    assertThat(contentOf(savedVersion()).scenarios()).isEmpty();
+  }
+
+  @Test
+  void publish_keepsTheScenariosUnchanged_whenTheyAreEditedAfterwards() {
+    VsumScenario scenario = scenario(30L, "Register", CREATE);
+    when(vsumScenarioRepository.findByVsumIdOrderByIdAsc(VSUM_ID)).thenReturn(List.of(scenario));
+    service.publish(CALLER_ID, VSUM_ID);
+    VsumVersion version = savedVersion();
+
+    scenario.setName("Renamed");
+    scenario.getSteps().set(0, DELETE);
+    scenario.getSteps().add(CREATE);
+
+    assertThat(contentOf(version).scenarios())
+        .singleElement()
+        .satisfies(
+            stored -> {
+              assertThat(stored.name()).isEqualTo("Register");
+              assertThat(stored.steps()).containsExactly(CREATE);
+            });
   }
 
   @Test
@@ -633,6 +694,41 @@ class VsumVersionServiceTest {
   }
 
   @Test
+  void findLatestContent_returnsTheScenariosOfTheVersion() {
+    publishedVersionWithContent(
+        null,
+        List.of(
+            new VsumVersionContent.Scenario(
+                30L, "Register", List.of(DELETE, CREATE), Instant.EPOCH, Instant.EPOCH)));
+
+    VsumVersionContentResponse response = service.findLatestContent(CALLER_ID, VSUM_ID);
+
+    assertThat(response.getScenarios())
+        .singleElement()
+        .satisfies(
+            scenario -> {
+              assertThat(scenario.id()).isEqualTo(30L);
+              assertThat(scenario.vsumId()).isEqualTo(VSUM_ID);
+              assertThat(scenario.name()).isEqualTo("Register");
+              assertThat(scenario.steps()).containsExactly(DELETE, CREATE);
+              assertThat(scenario.createdAt()).isEqualTo(Instant.EPOCH);
+              assertThat(scenario.updatedAt()).isEqualTo(Instant.EPOCH);
+            });
+  }
+
+  @Test
+  void findLatestContent_returnsNoScenarios_forAVersionPublishedBeforeScenariosWereStored()
+      throws Exception {
+    VsumVersion latest = publishedVersionWithContent(null);
+    latest.setContent(MAPPER.readTree("{\"project\":{\"name\":\"p\"},\"ruleSets\":[]}"));
+
+    VsumVersionContentResponse response = service.findLatestContent(CALLER_ID, VSUM_ID);
+
+    assertThat(response.getProject().getName()).isEqualTo("p");
+    assertThat(response.getScenarios()).isNotNull().isEmpty();
+  }
+
+  @Test
   void findLatestContent_throwsNotFound_whenNothingWasPublished() {
     assertThatThrownBy(() -> service.findLatestContent(CALLER_ID, VSUM_ID))
         .isInstanceOf(NotFoundException.class);
@@ -666,6 +762,12 @@ class VsumVersionServiceTest {
    * the copy {@code oclCopyId} of {@link #ocl}, or none.
    */
   private VsumVersion publishedVersionWithContent(Long oclCopyId) {
+    return publishedVersionWithContent(oclCopyId, List.of());
+  }
+
+  /** Like {@link #publishedVersionWithContent(Long)}, with the given scenarios. */
+  private VsumVersion publishedVersionWithContent(
+      Long oclCopyId, List<VsumVersionContent.Scenario> scenarios) {
     VsumVersion latest = pending(VsumBuildStatus.SUCCEEDED, Instant.now(), Instant.now());
     latest.setNumber(3);
     latest.setContent(
@@ -673,7 +775,8 @@ class VsumVersionServiceTest {
                 VsumMetaModelResponse.builder().name("p").build(),
                 List.of(
                     new VsumVersionContent.RuleSet(
-                        20L, "rules", "#123456", "d", oclCopyId, Instant.EPOCH, Instant.EPOCH)))
+                        20L, "rules", "#123456", "d", oclCopyId, Instant.EPOCH, Instant.EPOCH)),
+                scenarios)
             .toJson(MAPPER));
     latest.setContentFiles(List.of(ocl));
     when(vsumVersionRepository.findFirstByVsumAndNumberIsNotNullOrderByNumberDesc(vsum))
@@ -763,6 +866,17 @@ class VsumVersionServiceTest {
                                 .genModelFileId(5L)
                                 .build()))
                     .build()))
+        .build();
+  }
+
+  private static VsumScenario scenario(Long id, String name, ScenarioStep... steps) {
+    return VsumScenario.builder()
+        .id(id)
+        .vsum(new Vsum())
+        .name(name)
+        .steps(new ArrayList<>(List.of(steps)))
+        .createdAt(Instant.EPOCH)
+        .updatedAt(Instant.EPOCH)
         .build();
   }
 

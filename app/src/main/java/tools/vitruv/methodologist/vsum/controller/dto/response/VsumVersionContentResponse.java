@@ -31,4 +31,10 @@ public class VsumVersionContentResponse {
 
   /** The project's rule sets at publish time, as {@code GET /api/v1/vsums/{id}/rule-sets}. */
   private List<RuleSetResponse> ruleSets;
+
+  /**
+   * The project's change scenarios at publish time, as {@code GET /api/v1/vsums/{id}/scenarios};
+   * empty for versions published before scenarios were stored.
+   */
+  private List<ScenarioResponse> scenarios;
 }

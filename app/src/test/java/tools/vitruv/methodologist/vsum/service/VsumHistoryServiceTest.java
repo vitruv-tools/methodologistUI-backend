@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.convert.ApplicationConversionService;
@@ -44,8 +46,10 @@ import tools.vitruv.methodologist.vsum.mapper.LowCodeReactionRequestMapper;
 import tools.vitruv.methodologist.vsum.mapper.VsumHistoryMapper;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumHistory;
+import tools.vitruv.methodologist.vsum.model.VsumScenario;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.repository.VsumHistoryRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumScenarioRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 
 @ExtendWith(MockitoExtension.class)
@@ -63,6 +67,8 @@ class VsumHistoryServiceTest {
   @Mock VsumSyncService vsumSyncService;
   @Mock LowCodeReactionRequestMapper lowCodeReactionRequestMapper;
   @Mock ApplicationEventPublisher applicationEventPublisher;
+  @Mock VsumScenarioRepository vsumScenarioRepository;
+  @Mock VsumScenarioService vsumScenarioService;
 
   private VsumHistoryService service;
 
@@ -79,6 +85,8 @@ class VsumHistoryServiceTest {
             vsumSyncService,
             lowCodeReactionRequestMapper,
             applicationEventPublisher,
+            vsumScenarioRepository,
+            vsumScenarioService,
             Clock.fixed(NOW, ZoneOffset.UTC));
   }
 
@@ -91,7 +99,7 @@ class VsumHistoryServiceTest {
     VsumRepresentation vsumRepresentation = new VsumRepresentation();
 
     when(vsumHistoryRepository.countByVsum(vsum)).thenReturn(5L);
-    when(vsumHistoryMapper.toVsumRepresentation(vsum)).thenReturn(vsumRepresentation);
+    when(vsumHistoryMapper.toVsumRepresentation(vsum, List.of())).thenReturn(vsumRepresentation);
     when(vsumHistoryRepository.save(any(VsumHistory.class))).thenAnswer(inv -> inv.getArgument(0));
 
     VsumHistory saved = service.create(vsum, creator);
@@ -125,7 +133,7 @@ class VsumHistoryServiceTest {
     when(vsumHistoryRepository.findTopByVsumOrderByCreatedAtAscIdAsc(vsum))
         .thenReturn(Optional.of(oldest));
 
-    when(vsumHistoryMapper.toVsumRepresentation(vsum)).thenReturn(vsumRepresentation);
+    when(vsumHistoryMapper.toVsumRepresentation(vsum, List.of())).thenReturn(vsumRepresentation);
     when(vsumHistoryRepository.save(any(VsumHistory.class))).thenAnswer(inv -> inv.getArgument(0));
 
     VsumHistory saved = service.create(vsum, creator);
@@ -150,7 +158,7 @@ class VsumHistoryServiceTest {
     when(vsumHistoryRepository.countByVsum(vsum)).thenReturn(10L);
     when(vsumHistoryRepository.findTopByVsumOrderByCreatedAtAscIdAsc(vsum))
         .thenReturn(Optional.empty());
-    when(vsumHistoryMapper.toVsumRepresentation(vsum)).thenReturn(vsumRepresentation);
+    when(vsumHistoryMapper.toVsumRepresentation(vsum, List.of())).thenReturn(vsumRepresentation);
     when(vsumHistoryRepository.save(any(VsumHistory.class))).thenAnswer(inv -> inv.getArgument(0));
 
     VsumHistory saved = service.create(vsum, creator);
@@ -177,6 +185,8 @@ class VsumHistoryServiceTest {
             null,
             null,
             null,
+            vsumScenarioRepository,
+            null,
             Clock.fixed(NOW, ZoneOffset.UTC));
 
     Vsum vsum = new Vsum();
@@ -189,7 +199,7 @@ class VsumHistoryServiceTest {
     VsumHistory oldest = VsumHistory.builder().id(7L).vsum(vsum).build();
     when(vsumHistoryRepository.findTopByVsumOrderByCreatedAtAscIdAsc(vsum))
         .thenReturn(Optional.of(oldest));
-    when(vsumHistoryMapper.toVsumRepresentation(vsum)).thenReturn(vsumRepresentation);
+    when(vsumHistoryMapper.toVsumRepresentation(vsum, List.of())).thenReturn(vsumRepresentation);
     when(vsumHistoryRepository.save(any(VsumHistory.class))).thenAnswer(inv -> inv.getArgument(0));
 
     VsumHistory saved = service.create(vsum, creator);
@@ -207,7 +217,7 @@ class VsumHistoryServiceTest {
     VsumRepresentation vsumRepresentation = new VsumRepresentation();
     when(vsumHistoryRepository.findTopByVsumAndCreatedAtNotNullOrderByCreatedAtDescIdDesc(vsum))
         .thenReturn(Optional.empty());
-    when(vsumHistoryMapper.toVsumRepresentation(vsum)).thenReturn(vsumRepresentation);
+    when(vsumHistoryMapper.toVsumRepresentation(vsum, List.of())).thenReturn(vsumRepresentation);
 
     service.createBeforeCollaborationWriteback(vsum);
 
@@ -304,6 +314,8 @@ class VsumHistoryServiceTest {
         .withBean(VsumSyncService.class, () -> vsumSyncService)
         .withBean(LowCodeReactionRequestMapper.class, () -> lowCodeReactionRequestMapper)
         .withBean(ApplicationEventPublisher.class, () -> applicationEventPublisher)
+        .withBean(VsumScenarioRepository.class, () -> vsumScenarioRepository)
+        .withBean(VsumScenarioService.class, () -> vsumScenarioService)
         .withBean(VsumHistoryService.class)
         .run(
             context ->
@@ -488,6 +500,52 @@ class VsumHistoryServiceTest {
             });
     verify(applicationEventPublisher).publishEvent(new VsumChangedByUserEvent(101L));
     verifyNoMoreInteractions(applicationEventPublisher);
+  }
+
+  @Test
+  void create_snapshotsTheScenariosOfTheVsum() {
+    Vsum vsum = new Vsum();
+    vsum.setId(5L);
+    List<VsumScenario> scenarios = List.of(VsumScenario.builder().id(50L).build());
+    VsumRepresentation vsumRepresentation = new VsumRepresentation();
+    when(vsumScenarioRepository.findByVsumIdOrderByIdAsc(5L)).thenReturn(scenarios);
+    when(vsumHistoryMapper.toVsumRepresentation(vsum, scenarios)).thenReturn(vsumRepresentation);
+
+    VsumHistory saved = service.create(vsum, new User());
+
+    assertThat(saved.getRepresentation()).isSameAs(vsumRepresentation);
+  }
+
+  @Test
+  void revert_takesTheAuditSnapshot_thenAppliesTheChanges_thenRestoresTheScenarios() {
+    Long callerId = 1L;
+    User user = new User();
+    when(userRepository.findByIdAndRemovedAtIsNull(callerId)).thenReturn(Optional.of(user));
+    Vsum vsum = new Vsum();
+    vsum.setId(103L);
+    List<VsumRepresentation.Scenario> scenarios =
+        List.of(VsumRepresentation.Scenario.builder().id(7L).name("s").steps(List.of()).build());
+    Long historyId = 16L;
+    when(vsumHistoryRepository.findById(historyId))
+        .thenReturn(
+            Optional.of(
+                VsumHistory.builder()
+                    .id(historyId)
+                    .vsum(vsum)
+                    .representation(VsumRepresentation.builder().scenarios(scenarios).build())
+                    .build()));
+    when(vsumUserRepository.findByVsum_IdAndUser_IdAndUser_RemovedAtIsNullAndVsum_RemovedAtIsNull(
+            vsum.getId(), callerId))
+        .thenReturn(Optional.of(VsumUser.builder().role(VsumRole.MEMBER).build()));
+
+    service.revert(callerId, historyId);
+
+    InOrder order = inOrder(vsumHistoryRepository, vsumSyncService, vsumScenarioService);
+    order.verify(vsumHistoryRepository).save(any(VsumHistory.class));
+    order
+        .verify(vsumSyncService)
+        .applySyncChanges(eq(vsum), eq(user), any(VsumSyncChangesPutRequest.class), eq(false));
+    order.verify(vsumScenarioService).restore(vsum, scenarios);
   }
 
   @Test
