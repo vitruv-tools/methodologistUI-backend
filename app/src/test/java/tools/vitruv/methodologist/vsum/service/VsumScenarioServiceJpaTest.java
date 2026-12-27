@@ -137,7 +137,7 @@ class VsumScenarioServiceJpaTest {
     Vsum vsum = transaction.execute(status -> persistVsum("restore"));
     Vsum other = transaction.execute(status -> persistVsum("restore-other"));
     Long edited = persistScenario(vsum, "Edited", List.of(STEP));
-    Long newer = persistScenario(vsum, "Newer", List.of(STEP));
+    final Long newer = persistScenario(vsum, "Newer", List.of(STEP));
     Long foreign = persistScenario(other, "Foreign", List.of(STEP));
     Long deleted = persistScenario(vsum, "Deleted", List.of(DELETE));
     transaction.executeWithoutResult(status -> scenarioRepository.deleteById(deleted));

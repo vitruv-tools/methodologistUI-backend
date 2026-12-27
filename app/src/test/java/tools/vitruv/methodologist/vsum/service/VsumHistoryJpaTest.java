@@ -278,8 +278,8 @@ class VsumHistoryJpaTest {
     allowRevert(vsum);
     Long edited = scenario(vsum, "Register", List.of(CREATE, RENAME));
     scenario(vsum, "Remove", List.of(DELETE));
-    Long foreign = scenario(other, "Foreign", List.of(CREATE));
-    Long before = transaction.execute(status -> service.create(vsum, vsum.getUser()).getId());
+    final Long foreign = scenario(other, "Foreign", List.of(CREATE));
+    final Long before = transaction.execute(status -> service.create(vsum, vsum.getUser()).getId());
 
     editScenario(edited, "Register renamed", List.of(RENAME));
     transaction.executeWithoutResult(

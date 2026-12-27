@@ -387,7 +387,7 @@ class VsumVersionServiceTest {
     VsumScenario scenario = scenario(30L, "Register", CREATE);
     when(vsumScenarioRepository.findByVsumIdOrderByIdAsc(VSUM_ID)).thenReturn(List.of(scenario));
     service.publish(CALLER_ID, VSUM_ID);
-    VsumVersion version = savedVersion();
+    final VsumVersion version = savedVersion();
 
     scenario.setName("Renamed");
     scenario.getSteps().set(0, DELETE);
