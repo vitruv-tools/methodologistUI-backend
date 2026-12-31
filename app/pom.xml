@@ -108,7 +108,7 @@
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
-            <version>1.18.36</version>
+            <version>1.18.48</version>
             <scope>provided</scope>
         </dependency>
         <dependency>
@@ -260,13 +260,11 @@
                 <artifactId>maven-compiler-plugin</artifactId>
                 <version>3.13.0</version>
                 <configuration>
-                    <source>21</source>
-                    <target>21</target>
                     <annotationProcessorPaths>
                         <path>
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
-                            <version>1.18.36</version>
+                            <version>1.18.48</version>
                         </path>
                         <path>
                             <groupId>org.projectlombok</groupId>
@@ -295,10 +293,13 @@
             <plugin>
                 <groupId>com.diffplug.spotless</groupId>
                 <artifactId>spotless-maven-plugin</artifactId>
-                <version>2.43.0</version>
+                <version>2.46.1</version>
                 <configuration>
                     <java>
-                        <googleJavaFormat/>
+                        <!-- the plugin default and 1.25.x fail on JDK 25; 1.28.0 works and keeps the current formatting -->
+                        <googleJavaFormat>
+                            <version>1.28.0</version>
+                        </googleJavaFormat>
                     </java>
                 </configuration>
                 <executions>

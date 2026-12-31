@@ -26,7 +26,7 @@ jobs:
         uses: actions/setup-java@v4.7.1
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
           cache: maven
 
       # Tests run in the CI workflow on the same push; this job only needs the jar.

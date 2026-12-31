@@ -27,7 +27,7 @@ public class DockerEphemeralBuildService implements MetamodelBuildService {
   private static final ObjectMapper OM = new ObjectMapper();
 
   /** Base Docker image to use for the process (defaults to Eclipse Temurin JRE). */
-  @Value("${builder.baseImage:eclipse-temurin:21-jre}")
+  @Value("${builder.baseImage:eclipse-temurin:25-jre}")
   protected String image;
 
   /** Path to the builder JAR file on the host. */

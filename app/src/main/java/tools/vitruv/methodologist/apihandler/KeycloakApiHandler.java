@@ -2,7 +2,7 @@ package tools.vitruv.methodologist.apihandler;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.PropertyNamingStrategy;
+import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import io.netty.channel.ChannelOption;
 import java.time.Duration;
@@ -232,7 +232,7 @@ public class KeycloakApiHandler {
   /** DTO for token exchange request body parameters. */
   @Setter
   @Getter
-  @JsonNaming(PropertyNamingStrategy.SnakeCaseStrategy.class)
+  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public static class ExchangeTokenPostBody {
 
     /** DTO for token request body parameters. */
@@ -265,7 +265,7 @@ public class KeycloakApiHandler {
   @Getter
   @Builder
   @AllArgsConstructor
-  @JsonNaming(PropertyNamingStrategy.SnakeCaseStrategy.class)
+  @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
   public static class TokenPostBody {
     private String clientId;
     private String grantType;
