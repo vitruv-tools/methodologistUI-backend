@@ -29,6 +29,9 @@
 
         <jacoco.version>0.8.11</jacoco.version>
         <sonar.maven.plugin.version>5.3.0.6276</sonar.maven.plugin.version>
+
+        <!-- Spring Boot 3.4 manages 1.20.4, which finds no Docker of version 29 or newer. -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties> 
 
     <modules>
