@@ -176,7 +176,8 @@ class VsumVersionPersistenceTest {
                 .createdBy(publisher)
                 .build(build)
                 .manifest(new VsumRepresentation())
-                .content(new VsumVersionContent(project, List.of(ruleSet)).toJson(MAPPER))
+                .content(
+                    new VsumVersionContent(project, List.of(ruleSet), List.of()).toJson(MAPPER))
                 .contentFiles(List.of(copy))
                 .build());
 
@@ -254,7 +255,9 @@ class VsumVersionPersistenceTest {
         .manifest(new VsumRepresentation())
         .content(
             new VsumVersionContent(
-                    VsumMetaModelResponse.builder().name("p").layout(layout).build(), List.of())
+                    VsumMetaModelResponse.builder().name("p").layout(layout).build(),
+                    List.of(),
+                    List.of())
                 .toJson(MAPPER))
         .contentFiles(List.of(copy))
         .build();

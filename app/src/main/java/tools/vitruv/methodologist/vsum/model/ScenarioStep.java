@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import java.io.Serializable;
 
 /**
  * One step of a {@link VsumScenario}: a kind of change on instances of a class and, for the feature
@@ -23,7 +24,8 @@ public record ScenarioStep(
     @NotNull @Pattern(regexp = NS_URI) String metamodel,
     @NotNull @Pattern(regexp = CLASS_ID) String eClass,
     @Pattern(regexp = FEATURE_ID) String feature,
-    @NotNull ChangeKind kind) {
+    @NotNull ChangeKind kind)
+    implements Serializable {
 
   /** A namespace URI: no whitespace and no {@code #}, which separates it from the element. */
   private static final String NS_URI = "[^#\\s]+";

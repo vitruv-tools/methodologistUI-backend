@@ -1,19 +1,25 @@
 package tools.vitruv.methodologist.vsum.mapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.vsum.VsumRepresentation;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumHistoryResponse;
+import tools.vitruv.methodologist.vsum.model.ChangeKind;
 import tools.vitruv.methodologist.vsum.model.FineGranularMetaModelRelation;
 import tools.vitruv.methodologist.vsum.model.MetaModel;
 import tools.vitruv.methodologist.vsum.model.MetaModelRelation;
+import tools.vitruv.methodologist.vsum.model.ScenarioStep;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumHistory;
 import tools.vitruv.methodologist.vsum.model.VsumMetaModel;
+import tools.vitruv.methodologist.vsum.model.VsumScenario;
 import tools.vitruv.methodologist.vsum.model.VsumView;
 import tools.vitruv.methodologist.vsum.model.VsumViewMetaModel;
 
@@ -120,5 +126,51 @@ class VsumHistoryMapperTest {
               assertThat(snapshot.getFileStorageId()).isEqualTo(70L);
               assertThat(snapshot.getMetaModelIds()).containsExactly(1L, 3L);
             });
+  }
+
+  @Test
+  void toVsumRepresentation_withoutScenarios_leavesThemNull() {
+    VsumRepresentation result = mapper.toVsumRepresentation(emptyVsum());
+
+    assertThat(result.getScenarios()).isNull();
+  }
+
+  @Test
+  void toVsumRepresentation_withScenarios_keepsTheirOrder_andCopiesTheSteps() {
+    ScenarioStep create =
+        new ScenarioStep("http://a/1.0", "http://a/1.0#A", null, ChangeKind.CREATED);
+    ScenarioStep delete =
+        new ScenarioStep("http://a/1.0", "http://a/1.0#A", null, ChangeKind.DELETED);
+    VsumScenario second =
+        VsumScenario.builder()
+            .id(2L)
+            .name("second")
+            .steps(new ArrayList<>(List.of(delete)))
+            .build();
+    VsumScenario first =
+        VsumScenario.builder()
+            .id(1L)
+            .name("first")
+            .steps(new ArrayList<>(List.of(delete, create)))
+            .build();
+
+    VsumRepresentation result = mapper.toVsumRepresentation(emptyVsum(), List.of(second, first));
+
+    assertThat(result.getScenarios())
+        .extracting(VsumRepresentation.Scenario::getId, VsumRepresentation.Scenario::getName)
+        .containsExactly(tuple(2L, "second"), tuple(1L, "first"));
+    VsumRepresentation.Scenario snapshot = result.getScenarios().get(1);
+    assertThat(snapshot.getSteps()).containsExactly(delete, create).isNotSameAs(first.getSteps());
+    first.getSteps().clear();
+    assertThat(snapshot.getSteps()).containsExactly(delete, create);
+  }
+
+  private static Vsum emptyVsum() {
+    Vsum vsum = new Vsum();
+    vsum.setVsumUsers(Set.of());
+    vsum.setVsumMetaModels(Set.of());
+    vsum.setMetaModelRelations(Set.of());
+    vsum.setViews(Set.of());
+    return vsum;
   }
 }

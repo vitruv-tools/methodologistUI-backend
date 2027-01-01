@@ -1,7 +1,9 @@
 package tools.vitruv.methodologist.vsum.mapper;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.mapstruct.Mapper;
@@ -12,6 +14,7 @@ import tools.vitruv.methodologist.vsum.model.FineGranularMetaModelRelation;
 import tools.vitruv.methodologist.vsum.model.MetaModelRelation;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumHistory;
+import tools.vitruv.methodologist.vsum.model.VsumScenario;
 import tools.vitruv.methodologist.vsum.model.VsumView;
 
 /**
@@ -59,6 +62,39 @@ public interface VsumHistoryMapper {
         .metaModelsRealation(toMetaModelsRelation(vsum.getMetaModelRelations()))
         .views(toView(vsum.getViews()))
         .build();
+  }
+
+  /**
+   * Like {@link #toVsumRepresentation(Vsum)}, and also holds the given change scenarios of the
+   * VSUM.
+   *
+   * @param vsum the aggregate to transform; must not be {@code null}
+   * @param scenarios the VSUM's scenarios in their order; must not be {@code null}
+   * @return a new representation reflecting the current VSUM state with its scenarios
+   */
+  default VsumRepresentation toVsumRepresentation(Vsum vsum, List<VsumScenario> scenarios) {
+    VsumRepresentation representation = toVsumRepresentation(vsum);
+    representation.setScenarios(toScenarios(scenarios));
+    return representation;
+  }
+
+  /**
+   * Maps change scenarios to representation DTOs, keeping their order. Each DTO gets its own copy
+   * of the steps, so the snapshot does not share a list with the entity.
+   *
+   * @param scenarios the scenarios to transform; must not be {@code null}
+   * @return a list of scenario DTOs in the same order
+   */
+  default List<VsumRepresentation.Scenario> toScenarios(List<VsumScenario> scenarios) {
+    return scenarios.stream()
+        .map(
+            scenario ->
+                VsumRepresentation.Scenario.builder()
+                    .id(scenario.getId())
+                    .name(scenario.getName())
+                    .steps(new ArrayList<>(scenario.getSteps()))
+                    .build())
+        .collect(Collectors.toCollection(ArrayList::new));
   }
 
   /**

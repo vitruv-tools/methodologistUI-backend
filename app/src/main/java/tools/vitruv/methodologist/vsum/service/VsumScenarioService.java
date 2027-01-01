@@ -4,6 +4,10 @@ import static tools.vitruv.methodologist.messages.Error.USER_DOES_NOT_HAVE_ACCES
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.experimental.FieldDefaults;
@@ -13,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.vitruv.methodologist.exception.NotFoundException;
 import tools.vitruv.methodologist.exception.UnauthorizedException;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
+import tools.vitruv.methodologist.vsum.VsumRepresentation;
 import tools.vitruv.methodologist.vsum.controller.dto.request.ScenarioPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.ScenarioPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.response.ScenarioResponse;
@@ -117,6 +122,49 @@ public class VsumScenarioService {
   public void delete(Long callerId, Long vsumId, Long scenarioId) {
     findEditableVsum(callerId, vsumId);
     scenarioRepository.delete(findScenario(scenarioId, vsumId));
+  }
+
+  /**
+   * Makes the scenarios of the given VSUM equal to those of a history snapshot. Scenarios that
+   * still exist are updated by ID, the others are created again with a new ID, and scenarios that
+   * are not in the snapshot are deleted. Names and step order are kept; each scenario gets its own
+   * copy of the steps. Only scenarios of the given VSUM are read or changed.
+   *
+   * @param vsum the VSUM being reverted
+   * @param snapshot the scenarios of the snapshot; {@code null} if the snapshot was taken before
+   *     scenarios were stored, in which case the current scenarios are kept
+   */
+  @Transactional
+  public void restore(Vsum vsum, List<VsumRepresentation.Scenario> snapshot) {
+    if (snapshot == null) {
+      return;
+    }
+    Map<Long, VsumScenario> current =
+        scenarioRepository.findByVsumIdOrderByIdAsc(vsum.getId()).stream()
+            .collect(Collectors.toMap(VsumScenario::getId, Function.identity()));
+    List<VsumScenario> restored = new ArrayList<>();
+    for (VsumRepresentation.Scenario scenario : snapshot) {
+      if (scenario != null) {
+        restored.add(restoreOne(vsum, current, scenario));
+      }
+    }
+    scenarioRepository.deleteAll(current.values());
+    scenarioRepository.saveAll(restored);
+  }
+
+  /**
+   * Returns the scenario with the snapshot's ID, removed from {@code current}, or a new one, with
+   * the snapshot's name and steps.
+   */
+  private static VsumScenario restoreOne(
+      Vsum vsum, Map<Long, VsumScenario> current, VsumRepresentation.Scenario snapshot) {
+    VsumScenario scenario = snapshot.getId() == null ? null : current.remove(snapshot.getId());
+    if (scenario == null) {
+      scenario = VsumScenario.builder().vsum(vsum).build();
+    }
+    scenario.setName(snapshot.getName());
+    scenario.setSteps(new ArrayList<>(Objects.requireNonNullElse(snapshot.getSteps(), List.of())));
+    return scenario;
   }
 
   private static ScenarioResponse toResponse(VsumScenario scenario) {

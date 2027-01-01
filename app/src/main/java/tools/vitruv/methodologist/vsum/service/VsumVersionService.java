@@ -36,6 +36,7 @@ import tools.vitruv.methodologist.vsum.controller.dto.response.FineGranularMetaM
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelRelationResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.RuleSetResponse;
+import tools.vitruv.methodologist.vsum.controller.dto.response.ScenarioResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.ViewsResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumBuildResponse;
 import tools.vitruv.methodologist.vsum.controller.dto.response.VsumMetaModelResponse;
@@ -49,11 +50,13 @@ import tools.vitruv.methodologist.vsum.model.ConstraintRuleSet;
 import tools.vitruv.methodologist.vsum.model.Vsum;
 import tools.vitruv.methodologist.vsum.model.VsumBuild;
 import tools.vitruv.methodologist.vsum.model.VsumBuildStatus;
+import tools.vitruv.methodologist.vsum.model.VsumScenario;
 import tools.vitruv.methodologist.vsum.model.VsumUser;
 import tools.vitruv.methodologist.vsum.model.VsumVersion;
 import tools.vitruv.methodologist.vsum.model.VsumVersionContent;
 import tools.vitruv.methodologist.vsum.model.repository.ConstraintRuleSetRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumScenarioRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
 
@@ -64,7 +67,8 @@ import tools.vitruv.methodologist.vsum.model.repository.VsumVersionRepository;
  * builds that snapshot with the asynchronous build of {@link VsumBuildService}, which also decides
  * the outcome: a successful build gives the version its number, a failed one deletes it again.
  * Along with the build inputs, publishing stores what the canvas shows ({@link
- * VsumVersionContent}), pointing at copies as well; a file used by both is copied once.
+ * VsumVersionContent}), pointing at copies as well; a file used by both is copied once. The content
+ * also holds the change scenarios, which are not build inputs.
  *
  * <p>The snapshot is read in a {@code REPEATABLE READ} transaction so that all of its parts come
  * from the same state, even if another member saves in the meantime. Only one publish per VSUM may
@@ -104,6 +108,7 @@ public class VsumVersionService {
   private final VsumVersionMapper vsumVersionMapper;
   private final VsumService vsumService;
   private final ConstraintRuleSetRepository constraintRuleSetRepository;
+  private final VsumScenarioRepository vsumScenarioRepository;
   private final ObjectMapper objectMapper;
   private final Duration abandonRunningAfter;
   private final TransactionTemplate snapshotTransaction;
@@ -125,6 +130,7 @@ public class VsumVersionService {
    * @param vsumVersionMapper converts versions into responses
    * @param vsumService describes the working copy as the canvas shows it
    * @param constraintRuleSetRepository reads the working copy's rule sets
+   * @param vsumScenarioRepository reads the working copy's change scenarios
    * @param objectMapper converts a version's content to and from its stored JSON
    * @param setupServiceTimeoutSeconds the setup-service response timeout; a build running longer
    *     than that plus {@link #ABANDON_MARGIN} can no longer succeed
@@ -145,6 +151,7 @@ public class VsumVersionService {
       VsumVersionMapper vsumVersionMapper,
       VsumService vsumService,
       ConstraintRuleSetRepository constraintRuleSetRepository,
+      VsumScenarioRepository vsumScenarioRepository,
       ObjectMapper objectMapper,
       @Value(
               "${third_api.setup_service.timeout-seconds:"
@@ -165,6 +172,7 @@ public class VsumVersionService {
     this.vsumVersionMapper = vsumVersionMapper;
     this.vsumService = vsumService;
     this.constraintRuleSetRepository = constraintRuleSetRepository;
+    this.vsumScenarioRepository = vsumScenarioRepository;
     this.objectMapper = objectMapper;
     this.abandonRunningAfter = Duration.ofSeconds(setupServiceTimeoutSeconds).plus(ABANDON_MARGIN);
     this.snapshotTransaction = new TransactionTemplate(transactionManager);
@@ -271,8 +279,9 @@ public class VsumVersionService {
    *
    * @param callerId the requesting user, who must be part of the VSUM; viewers are allowed
    * @param vsumId the VSUM
-   * @return the version's number, publisher, creation time, project and rule sets; the project
-   *     carries the caller's role
+   * @return the version's number, publisher, creation time, project, rule sets and scenarios; the
+   *     project carries the caller's role; versions published before scenarios were stored have
+   *     none
    * @throws AccessDeniedException if the caller is not part of the VSUM
    * @throws NotFoundException if nothing has been published yet, or the newest version was
    *     published before its content was stored
@@ -292,13 +301,28 @@ public class VsumVersionService {
         nullToEmpty(content.ruleSets()).stream()
             .map(ruleSet -> toResponse(ruleSet, vsumId, version))
             .toList();
+    List<ScenarioResponse> scenarios =
+        nullToEmpty(content.scenarios()).stream()
+            .map(scenario -> toResponse(scenario, vsumId))
+            .toList();
     return VsumVersionContentResponse.builder()
         .number(version.getNumber())
         .createdBy(version.getCreatedBy().getEmail())
         .createdAt(version.getCreatedAt())
         .project(project)
         .ruleSets(ruleSets)
+        .scenarios(scenarios)
         .build();
+  }
+
+  private static ScenarioResponse toResponse(VsumVersionContent.Scenario scenario, Long vsumId) {
+    return new ScenarioResponse(
+        scenario.id(),
+        vsumId,
+        scenario.name(),
+        List.copyOf(nullToEmpty(scenario.steps())),
+        scenario.createdAt(),
+        scenario.updatedAt());
   }
 
   private static RuleSetResponse toResponse(
@@ -417,7 +441,20 @@ public class VsumVersionService {
         constraintRuleSetRepository.findByVsumId(vsum.getId()).stream()
             .map(ruleSet -> ruleSetOf(ruleSet, copies))
             .toList();
-    return new VsumVersionContent(project, ruleSets);
+    List<VsumVersionContent.Scenario> scenarios =
+        vsumScenarioRepository.findByVsumIdOrderByIdAsc(vsum.getId()).stream()
+            .map(VsumVersionService::scenarioOf)
+            .toList();
+    return new VsumVersionContent(project, ruleSets, scenarios);
+  }
+
+  private static VsumVersionContent.Scenario scenarioOf(VsumScenario scenario) {
+    return new VsumVersionContent.Scenario(
+        scenario.getId(),
+        scenario.getName(),
+        List.copyOf(scenario.getSteps()),
+        scenario.getCreatedAt(),
+        scenario.getUpdatedAt());
   }
 
   private static void pointAtCopies(MetaModelResponse metaModel, VersionFileCopies copies) {

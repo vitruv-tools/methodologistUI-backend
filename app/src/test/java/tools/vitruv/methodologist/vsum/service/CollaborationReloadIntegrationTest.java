@@ -76,6 +76,7 @@ import tools.vitruv.methodologist.vsum.model.repository.MetaModelRelationReposit
 import tools.vitruv.methodologist.vsum.model.repository.VsumHistoryRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumMetaModelRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumRepository;
+import tools.vitruv.methodologist.vsum.model.repository.VsumScenarioRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumUserRepository;
 import tools.vitruv.methodologist.vsum.model.repository.VsumViewRepository;
 
@@ -190,6 +191,8 @@ class CollaborationReloadIntegrationTest {
   @MockitoBean private VsumValidationService vsumValidationService;
   @MockitoBean private VsumHistoryRepository vsumHistoryRepository;
   @MockitoBean private VsumHistoryMapper vsumHistoryMapper;
+  @MockitoBean private VsumScenarioRepository vsumScenarioRepository;
+  @MockitoBean private VsumScenarioService vsumScenarioService;
   @MockitoBean private UserMapper userMapper;
   @MockitoBean private KeycloakService keycloakService;
   @MockitoBean private SmtpMailService smtpMailService;
