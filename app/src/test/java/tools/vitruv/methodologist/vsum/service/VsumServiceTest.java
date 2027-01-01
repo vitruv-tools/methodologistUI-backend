@@ -15,6 +15,7 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static tools.vitruv.methodologist.messages.Error.VSUM_ID_NOT_FOUND_ERROR;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashSet;
@@ -49,6 +50,7 @@ import tools.vitruv.methodologist.general.model.FileStorage;
 import tools.vitruv.methodologist.user.model.User;
 import tools.vitruv.methodologist.user.model.repository.UserRepository;
 import tools.vitruv.methodologist.vsum.VsumRole;
+import tools.vitruv.methodologist.vsum.controller.dto.request.VsumMetaModelGroupsPutRequest.MetaModelGroup;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumSyncChangesPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.response.MetaModelRelationResponse;
@@ -254,6 +256,67 @@ class VsumServiceTest {
     verify(vsumMetaModelRepository).save(vsumMetaModel);
     verify(applicationEventPublisher).publishEvent(new VsumChangedByUserEvent(1L));
     verifyNoMoreInteractions(applicationEventPublisher);
+  }
+
+  private static final MetaModelGroup GROUP =
+      new MetaModelGroup("g1", "mm:1", List.of("mm:1", "mm:2"), true);
+
+  @Test
+  void updateMetaModelGroups_storesTheGroupsInTheLayout_andKeepsTheOtherKeys() throws Exception {
+    ObjectMapper json = new ObjectMapper();
+    Vsum vsum = new Vsum();
+    vsum.setLayout(json.readTree("{\"vsumCircle\":{\"r\":3},\"metaModelGroups\":[]}"));
+    givenVsumMember(CALLER_ID, vsum, VsumRole.MEMBER);
+
+    service.updateMetaModelGroups(CALLER_ID, 1L, List.of(GROUP));
+
+    assertThat(vsum.getLayout())
+        .isEqualTo(
+            json.readTree(
+                """
+                {"vsumCircle":{"r":3},"metaModelGroups":[
+                  {"id":"g1","primaryKey":"mm:1","memberKeys":["mm:1","mm:2"],"collapsed":true}]}
+                """));
+    verify(vsumRepository).save(vsum);
+    verify(applicationEventPublisher).publishEvent(new VsumChangedByUserEvent(1L));
+    verifyNoInteractions(vsumHistoryService, vsumValidationService);
+  }
+
+  @Test
+  void updateMetaModelGroups_createsALayout_whenTheVsumHasNone() {
+    Vsum vsum = new Vsum();
+    givenVsumMember(CALLER_ID, vsum, VsumRole.OWNER);
+
+    service.updateMetaModelGroups(CALLER_ID, 1L, List.of());
+
+    assertThat(vsum.getLayout().get(VsumService.LAYOUT_META_MODEL_GROUPS).isArray()).isTrue();
+    assertThat(vsum.getLayout().get(VsumService.LAYOUT_META_MODEL_GROUPS)).isEmpty();
+    verify(vsumRepository).save(vsum);
+  }
+
+  @Test
+  void updateMetaModelGroups_doesNothing_whenTheGroupsAreUnchanged() {
+    Vsum vsum = new Vsum();
+    givenVsumMember(CALLER_ID, vsum, VsumRole.MEMBER);
+    service.updateMetaModelGroups(CALLER_ID, 1L, List.of(GROUP));
+
+    service.updateMetaModelGroups(CALLER_ID, 1L, List.of(GROUP));
+
+    verify(vsumRepository, times(1)).save(vsum);
+    verify(applicationEventPublisher, times(1)).publishEvent(new VsumChangedByUserEvent(1L));
+  }
+
+  @Test
+  void updateMetaModelGroups_deniesViewers() {
+    Vsum vsum = new Vsum();
+    givenVsumMember(CALLER_ID, vsum, VsumRole.VIEWER);
+    List<MetaModelGroup> groups = List.of(GROUP);
+
+    assertThatThrownBy(() -> service.updateMetaModelGroups(CALLER_ID, 1L, groups))
+        .isInstanceOf(AccessDeniedException.class);
+
+    assertThat(vsum.getLayout()).isNull();
+    verify(vsumRepository, never()).save(any());
   }
 
   private void givenVsumMember(Long callerId, Vsum vsum, VsumRole role) {

@@ -69,6 +69,24 @@ public interface MetaModelRepository extends CrudRepository<MetaModel, Long> {
   List<MetaModel> findAllByGenModelFile_Id(Long genModelFileId);
 
   /**
+   * Lists the metamodels of the model library, i.e. those that are not copies of another metamodel,
+   * not removed and whose owner is not removed, with the identity of their Ecore file but without
+   * its content. These are the metamodels the model library lists to every user.
+   *
+   * @return one entry per library metamodel
+   */
+  @Query(
+      """
+      SELECT new tools.vitruv.methodologist.vsum.model.repository.LibraryMetaModelEcore(
+          m.id, m.user.id, f.id, f.filename, f.sha256)
+      FROM MetaModel m JOIN m.ecoreFile f
+      WHERE m.source IS NULL
+        AND m.removedAt IS NULL
+        AND m.user.removedAt IS NULL
+      """)
+  List<LibraryMetaModelEcore> findAllLibraryMetaModelEcores();
+
+  /**
    * Returns whether the user already has an active library metamodel with this name and version.
    * Cloned metamodels are ignored.
    *

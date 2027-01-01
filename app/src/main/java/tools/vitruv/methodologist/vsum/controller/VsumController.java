@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.vitruv.methodologist.ResponseTemplateDto;
 import tools.vitruv.methodologist.config.KeycloakAuthentication;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumMetaModelEcorePutRequest;
+import tools.vitruv.methodologist.vsum.controller.dto.request.VsumMetaModelGroupsPutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumMetaModelNamePutRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumPostRequest;
 import tools.vitruv.methodologist.vsum.controller.dto.request.VsumPutRequest;
@@ -144,6 +145,25 @@ public class VsumController {
       @Valid @RequestBody VsumMetaModelNamePutRequest request) {
     Long callerId = authentication.getUserId();
     vsumService.updateMetaModelName(callerId, vsumId, metaModelId, request.name());
+    return ResponseTemplateDto.<Void>builder().message(VSUM_UPDATED_SUCCESSFULLY).build();
+  }
+
+  /**
+   * Replaces the meta-model groups of a VSUM's canvas, which are stored in its layout. The canvas
+   * calls this whenever the user changes a group, so groups don't wait for the next save.
+   *
+   * @param authentication the authenticated VSUM member
+   * @param id the VSUM whose groups are replaced
+   * @param request all groups of the canvas
+   * @return a response indicating the project was updated
+   */
+  @PutMapping("/v1/vsums/{id}/meta-model-groups")
+  @PreAuthorize("hasRole('user')")
+  public ResponseTemplateDto<Void> updateMetaModelGroups(
+      KeycloakAuthentication authentication,
+      @PathVariable Long id,
+      @Valid @RequestBody VsumMetaModelGroupsPutRequest request) {
+    vsumService.updateMetaModelGroups(authentication.getUserId(), id, request.metaModelGroups());
     return ResponseTemplateDto.<Void>builder().message(VSUM_UPDATED_SUCCESSFULLY).build();
   }
 
