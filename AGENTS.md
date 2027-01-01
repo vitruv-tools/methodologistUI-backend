@@ -28,7 +28,7 @@ role-based authorization. It exposes REST APIs consumed by the Methodologist UI.
 
 - Java 21 (`maven.compiler.source/target = 21`); CI builds with a Temurin JDK 21 toolchain
 - Spring Boot 3.4.x — Web, WebFlux, WebSocket, Validation, Security, OAuth2 Resource Server, Data JPA, Mail
-- Hibernate 6 / PostgreSQL, Flyway migrations, H2 for tests
+- Hibernate 6 / PostgreSQL, Flyway migrations, H2 and Testcontainers (PostgreSQL) for tests
 - Keycloak 25 (adapter + admin client)
 - Lombok, MapStruct, springdoc-openapi, Logback + logstash-logback-encoder
 - Eclipse EMF (Ecore, XMI, codegen) and FreeMarker in the builder module
@@ -156,7 +156,7 @@ When changing code:
 - Prefer fast unit tests (JUnit 5 + Mockito + AssertJ); use `@SpringBootTest` only when the wiring
   itself is under test.
 - Reuse existing test utilities, fixtures, and configuration (`spring.profiles.active=test`, H2,
-  `spring-security-test`, MockWebServer) instead of inventing parallel helpers.
+  `@PostgresTest`, `spring-security-test`, MockWebServer) instead of inventing parallel helpers.
 - Do not delete or weaken existing coverage. If a test must change, explain why.
 
 ## Logging

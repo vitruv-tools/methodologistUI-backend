@@ -339,11 +339,13 @@ Users of the Keycloak that this repository's `docker-compose.yaml` used to start
 ./mvnw test
 ```
 
-- Integration tests: may use Testcontainers. If Testcontainers fails to pull the auxiliary `ryuk` container (404),
-  pre-pull it:
+- Most tests that need a database use H2, with a schema that Hibernate creates from the entities. Tests annotated with
+  `@PostgresTest` run on PostgreSQL in a Docker container (Testcontainers), with the schema of the Flyway migrations, and
+  check that the entities match it. Use it for anything only PostgreSQL has, such as partial indexes or `jsonb`. They
+  are skipped if Docker is not running, except on CI. To run only them:
 
 ```bash
-docker pull testcontainers/ryuk:0.3.0
+./mvnw test -pl app -Dtest='*PostgresTest'
 ```
 
 ---
